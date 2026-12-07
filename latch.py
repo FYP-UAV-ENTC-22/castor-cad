@@ -47,7 +47,10 @@ PK = L["brg_w"] / 2 + L["boss"] + 0.1                          # half width of t
 L["fork_t"] = 2 * (PK + L["cheek"])
 L["cavity"] = L["fork_t"] + 2 * L["washer"] + 0.2
 Z0 = L["back"]                                                 # cavity floor
-Z1 = Z0 + L["cavity"]                                          # cavity roof
+# the lid sits 1.3 mm higher than the mechanism needs, so that it closes over the solenoid (13 mm, thicker than the
+# 10.9 mm layer of fork and pawl) and holds it down; a printed spacer over the fork takes up the extra height
+L["lid_raise"] = 1.3
+Z1 = Z0 + L["cavity"] + L["lid_raise"]                         # cavity roof, the lid's underside
 ZT = Z1 + L["lid"]                                             # outer face of the lid
 ZF = Z0 + (L["cavity"] - L["fork_t"]) / 2                      # underside of the fork
 ZM = Z0 + L["cavity"] / 2                                      # mid plane: bearing, pawl, plungers, solenoid rod
@@ -73,10 +76,10 @@ CH = 4.6                           # channel width: the 4.2 mm plunger and sprin
 WALL = 1.5
 FILLET = 1.5                       # every inside corner where two walls of the body meet, seen from above
 # the solenoid sits between continuous side walls, flush with the plate's edge, with its back stops and a front wall
-# (slot for the rod) joined to them. Its top stays open through the lid's window (it is thicker than the cavity and
-# stands 1.2 mm above the lid's underside); the leads come out there. The return spring and back end stick out
-# through a notch at the back. A cable tie holds it down, in grooves on the inside of the walls.
-SOL_BOX = dict(wall=2.0, tie_w=3.2, tie_d=1.1)
+# (slot for the rod) joined to them. The lid covers it from the back to 10 mm short of the push end and holds it down;
+# the leads go down through a slot in the floor at the push end, or up through the lid's short window there. The
+# return spring and back end stick out through a round notch at the back.
+SOL_BOX = dict(wall=2.0, window=10.0)
 # round window in the back plate under the fork arm: lighter, dirt falls out, a fingertip fits; both edges chamfered.
 # It keeps 2 mm or more from the open stop, the torsion spring's post and the pawl's washer.
 WIN = dict(x=-13.0, y=-14.5, d=18.0, ch=0.8)
@@ -327,12 +330,6 @@ def wire_slot(sol, z0, z1, grow=0.0):
 def wire_point(sol):
     hs = housing(sol); return (hs["x1"] - 4.8, TAIL_Y)
 
-def tie_grooves(hs, z0, z1):
-    """the cable tie's path: through the plate beside the solenoid and up the inside of each wall"""
-    w, d = SOL_BOX["tie_w"] / 2, SOL_BOX["tie_d"]
-    return [box(hs["xm"] - w, hs["xm"] + w, TAIL_Y + s * hs["hin"] - (d if s < 0 else 0.01), TAIL_Y + s * hs["hin"] + (d if s > 0 else 0.01), z0, z1)
-            for s in (-1, 1)]
-
 def outline(sol):
     """outer profile of back plate and lid; the solenoid box's outer walls are flush with it"""
     hs = housing(sol)
@@ -420,7 +417,6 @@ def body(sol="mini"):
     r = hs["slot_r"]
     cut += [Part.makeCylinder(r, hs["xf"] - hs["xi1"] + 0.2, V(hs["xi1"] - 0.1, TAIL_Y, ZM), V(1, 0, 0)),
             box(hs["xi1"] - 0.1, hs["xf"] + 0.1, TAIL_Y - r, TAIL_Y + r, ZM, Z1 + 1)]
-    cut += tie_grooves(hs, -1, Z1 + 1)
     cut.append(wire_slot(sol, -1, floor_z(sol) + 0.2))
     cut += window(0, Z0)
     return s.cut(cut).removeSplitter()
@@ -433,13 +429,16 @@ def lid(sol="mini", t=None):
     cut = mouth(a, b)
     cut += [cyl(1.55, a, b, 0, 0), cyl(1.55, a, b, *Q)]
     cut += [cyl(1.6, a, b, x, y) for x, y, _ in POSTS]
-    cut += [box(x0 - 0.3, hs["xi1"], TAIL_Y - hin, TAIL_Y + hin, a, b),                   # window: the solenoid's top and leads come out
-            box(hs["xb"] - 40, x0 + 0.01, TAIL_Y - g, TAIL_Y + g, a, b)]                 # the return spring's notch
-    cut += tie_grooves(hs, a, b)
+    cut += [box(hs["x1"] - SOL_BOX["window"], hs["xi1"], TAIL_Y - hin, TAIL_Y + hin, a, b),    # short window over the push end: leads
+            box(hs["xb"] - 40, x0 + 0.01, TAIL_Y - g, TAIL_Y + g, a, b)]                     # the return spring's notch
     return s.cut(cut).removeSplitter()
 
-def spacer(lower=False):
-    """pawl spacers put the thin pawl in the middle layer; the lower one is shorter, the torsion coil sits on it"""
+def spacer(lower=False, fork=False):
+    """pawl spacers put the thin pawl in the middle layer; the lower one is shorter, the torsion coil sits on it.
+    fork=True: the ring over the fork's top washer, up to the lid (the lid sits higher than the mechanism needs)"""
+    if fork:
+        hgt = Z1 - (ZF + L["fork_t"] + L["washer"]) - 0.05
+        return cyl(3.0, 0, hgt).cut(cyl(L["bore"] / 2, -1, hgt + 1))
     hgt = (TS_Z0 - Z0 - L["washer"] - 0.05) if lower else (Z1 - L["washer"] - (ZM + L["pawl_t"] / 2) - 0.05)
     return cyl(2.4 if lower else 3.0, 0, hgt).cut(cyl(L["bore"] / 2, -1, hgt + 1))
 
@@ -458,8 +457,9 @@ def hardware(sol="mini", rib_t=3.0, theta=0.0, phi=0.0):
     wash = Part.makeCompound([cyl(3.4, z, z + L["washer"], *p).cut(cyl(1.6, z - 1, z + 1, *p))
                               for p, zs in (((0, 0), (ZF - L["washer"], ZF + L["fork_t"])),
                                             (Q, (Z0, Z1 - L["washer"]))) for z in zs])
-    lo, up = spacer(True), spacer(False)
-    spac = Part.makeCompound([lo.translated(V(Q[0], Q[1], Z0 + L["washer"])), up.translated(V(Q[0], Q[1], Z1 - L["washer"] - up.BoundBox.ZLength))])
+    lo, up, fs = spacer(True), spacer(False), spacer(fork=True)
+    spac = Part.makeCompound([lo.translated(V(Q[0], Q[1], Z0 + L["washer"])), up.translated(V(Q[0], Q[1], Z1 - L["washer"] - up.BoundBox.ZLength)),
+                              fs.translated(V(0, 0, ZF + L["fork_t"] + L["washer"]))])
     bolts = []
     for x, y, kind in POSTS:
         if kind == "mount":
