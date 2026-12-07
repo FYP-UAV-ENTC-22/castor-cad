@@ -104,7 +104,17 @@ def rib():
     # solid, no lightening windows (Kiran 2026-12-07: a rib must survive being dropped; the windows saved only 32 g)
     cut.append(put_cable(wire_hole(), 0))                     # the solenoid's leads come through here from the latch
     s = s.cut(cut).removeSplitter()
-    return s.cut(lace_holes(s, put_cable(latch_shadow(), 0), put_cable(wire_hole(), 0), (110.0, ZR1 - 9.0)))
+    w = put_cable(wire_hole(), 0).BoundBox.Center
+    mid = lambda r: (ZR0 + rib_top(r)) / 2                      # half way up the rib
+    pts = [(r, mid(r)) for r in [w.x - LACE["pitch"] * (i + 1) for i in range(20)] if r > 105]
+    return s.cut(lace_holes(s, put_cable(latch_shadow(), 0), pts))
+
+def rib_top(r):
+    """height of the rib's top edge at radius r"""
+    pts = [(P["rib_r0"], ZR1), (128.0, ZR1), (262.0, 49.0), (309.0, 31.5), (P["rib_r1"], 26.0)]
+    for (a, za), (b, zb) in zip(pts, pts[1:]):
+        if a <= r <= b: return za + (zb - za) * (r - a) / (b - a)
+    return ZR1
 
 def wire_hole(r=3.0, t=40):
     """hole through the sheet behind a latch, under the latch's wire slot, in the latch frame"""
@@ -114,15 +124,12 @@ def latch_shadow():
     """everything of a latch that covers the sheet it is bolted to (no lace hole may sit under it)"""
     return K.body(S).fuse(K.lid(S)).fuse(cyl(0.1, -0.01, 0.01, 0, 0))
 
-LACE = dict(d=5.0, pitch=16.0, margin=2.5)
-def lace_holes(sheet, shadow, start, end):
-    """5 mm holes in a row from the wire hole towards end (x, z), for lacing the leads in and out of the sheet like a
-    shoelace; a hole is kept only where it has margin of solid sheet all round and the latch does not cover it"""
-    c = start.BoundBox.Center; x0, z0 = c.x, c.z
-    n = int(math.hypot(end[0] - x0, end[1] - z0) // LACE["pitch"])
+LACE = dict(d=5.0, pitch=48.0, margin=2.5)
+def lace_holes(sheet, shadow, pts):
+    """5 mm holes at the points (x, z) for lacing the leads in and out of the sheet like a shoelace; a hole is kept only
+    where it has margin of solid sheet all round and the latch does not cover it"""
     out = []
-    for i in range(1, n + 1):
-        x = x0 + (end[0] - x0) * i / n; z = z0 + (end[1] - z0) * i / n
+    for x, z in pts:
         r = LACE["d"] / 2
         probe = Part.makeCylinder(r + LACE["margin"], 4 * T, V(x, -2 * T, z), V(0, 1, 0))
         if probe.common(sheet).Volume < 0.999 * math.pi * (r + LACE["margin"]) ** 2 * T: continue
@@ -158,9 +165,15 @@ def bulkhead():
         sh = sh.copy(); sh.translate(V(-K.A, 0, 0)); sh.rotate(V(0, 0, 0), V(1, 0, 0), -90); sh.translate(V(0, 0, P["payload_bar_z"])); return sh
     holes = on_bulkhead(mount_holes())
     cut += [holes, on_bulkhead(wire_hole()), round_v([(30, 13), (52, 13), (52, 44), (30, 44)]), round_v([(-66, 10), (-42, 10), (-42, 24), (-66, 24)])]
+    # notches over the payload seats' screw heads on the bottom deck, where they come under the bulkhead's lower edge
+    for g in P["seat_ang"]:
+        for dx, dy in SEAT_BOLTS:
+            x, y = rot2(P["seat_r"] + dx, dy, g - P["payload_dir"]); y += K.ZT / 2 + T / 2
+            if abs(y) < T / 2 + 3.3: cut.append(cyl(3.3, ZR0 - 1, ZR0 + 2.3, x, y))
     s = s.cut(cut).removeSplitter()
     w = on_bulkhead(wire_hole()).BoundBox.Center
-    return s.cut(lace_holes(s, on_bulkhead(latch_shadow()), on_bulkhead(wire_hole()), (w.x, ZR1 - 6.0)))
+    pts = [(w.x, w.z + LACE["pitch"] * (i + 1)) for i in range(3)]    # straight up towards the top deck
+    return s.cut(lace_holes(s, on_bulkhead(latch_shadow()), pts))
 
 def deck_common(z0):
     z1 = z0 + T
@@ -174,7 +187,7 @@ def deck_common(z0):
 
 def bottom_deck():
     s, cut, a, b = deck_common(0.0)
-    cut += [rotz(round_prism([(-49, -8.6), (19.5, -8.6), (19.5, 10.5), (-49, 10.5)], 2, a, b), P["payload_dir"]),     # latch mouth
+    cut += [rotz(round_prism([(-49, -K.ZT / 2 - 0.25), (19.5, -K.ZT / 2 - 0.25), (19.5, max(10.5, K.ZT / 2 + 1.5)), (-49, max(10.5, K.ZT / 2 + 1.5))], 2, a, b), P["payload_dir"]),     # latch mouth
             rotz(round_prism([(-9, -14.5), (9, -14.5), (9, 14.5), (-9, 14.5)], 2, a, b), P["payload_dir"])]          # striker cheeks
     for g in P["seat_ang"]:
         cut += [cyl(1.6, a, b, *rot2(P["seat_r"] + dx, dy, g)) for dx, dy in SEAT_BOLTS]
@@ -466,7 +479,7 @@ print("files to make:", flush=True)
 pd = os.path.join(OUT, "print"); os.makedirs(pd, exist_ok=True)
 for old in [f for f in os.listdir(pd) if f.endswith(".stl")]: os.remove(os.path.join(pd, old))      # no stale files
 sp_lo, sp_up = K.spacer(True), K.spacer(False)
-for n, s in (("latch_fork_half_lower", K.fork_half_print(False)), ("latch_fork_half_upper", K.fork_half_print(True)), ("latch_pawl", K.pawl()), ("latch_spacer_lower", sp_lo), ("latch_spacer_upper", sp_up), ("latch_fork_plunger", K.fork_plunger(0)),
+for n, s in (("latch_fork_half_lower", K.fork_half_print(False)), ("latch_fork_half_upper", K.fork_half_print(True)), ("latch_pawl", K.pawl()), ("latch_spacer_lower", sp_lo), ("latch_spacer_upper", sp_up), ("latch_spacer_fork", K.spacer(fork=True)), ("latch_fork_plunger", K.fork_plunger(0)),
              (f"latch_body_{S}", K.body(S)),
              ("payload_striker", rotz(yoke(), -P["payload_dir"])), ("fit_coupon", coupon())): stl(n, s)
 s = seat(); s.rotate(V(0, 0, 0), V(1, 0, 0), 180); stl("payload_seat", s)
@@ -601,7 +614,7 @@ if os.environ.get("RIG_SHOTS"):
          (at(lo_sp, q[0], q[1], K.Z0 + K.L["washer"]), C["al"], 17), (m0["pawl_spring"], C["steel"], 20),
          (K.fork_half(False), C["fork"], 24), (m0["pawl"], C["pawl"], 26), (m0["bearing"], C["steel"], 30), (m0["bearing_pin"], C["steel"], 40),
          (K.fork_half(True), C["fork"], 36), (at(up_sp, q[0], q[1], K.Z1 - K.L["washer"] - up_sp.BoundBox.ZLength), C["al"], 40),
-         (at(wsh, 0, 0, K.ZF + K.L["fork_t"]), C["al"], 42), (at(wsh, q[0], q[1], K.Z1 - K.L["washer"]), C["al"], 42),
+         (at(wsh, 0, 0, K.ZF + K.L["fork_t"]), C["al"], 42), (at(K.spacer(fork=True), 0, 0, K.ZF + K.L["fork_t"] + K.L["washer"]), C["al"], 44), (at(wsh, q[0], q[1], K.Z1 - K.L["washer"]), C["al"], 42),
          (hw0["Pivots"][0], C["steel"], 50), (K.lid(S), C["lid"], 62)]
     ex = []
     for sh, col, dz in E:
