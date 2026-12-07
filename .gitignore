@@ -2,3 +2,7 @@ __pycache__/
 *.FCBak
 *.FCStd1
 mass_report.txt
+
+# third-party solenoid models (private copy in castor-dev-docs) and local zips for the print shop
+grabcad/
+print/*.zip
