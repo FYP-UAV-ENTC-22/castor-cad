@@ -32,7 +32,7 @@ P = dict(
 T = P["t"]; H = P["rib_h"]
 ZR0, ZR1 = T, T + H                    # ribs
 ANG = [45.0 * i for i in range(8)]
-S = os.environ.get("SOL", "mini")
+S = os.environ.get("SOL", "jf0530")              # the solenoid sold in Sri Lanka (tronic.lk); SOL=mini for the ZHO-0420S
 
 def rotz(s, deg):
     s = s.copy(); s.rotate(V(0, 0, 0), V(0, 0, 1), deg); return s
@@ -101,14 +101,34 @@ def rib():
                 vsheet([(TAB_RIM[0], 0), (TAB_RIM[1], 0), (TAB_RIM[1], 10), (TAB_RIM[0], 10)])])
     cut = tslot(BOLT_HUB, ZR0, True) + tslot(BOLT_HUB, ZR1, False) + tslot(BOLT_RIM, ZR0, True)
     cut.append(put_cable(mount_holes(), 0))
-    # lightening windows, triangles so that the rib works as a truss
-    def top(x): return ZR1 + (49.0 - ZR1) * (x - 128.0) / (262.0 - 128.0) if x > 128 else ZR1
-    m, w = 8.0, 34.0; x = 127.0; n = 0
-    while x + w < 236:
-        lo, hi = ZR0 + m, top(x + w / 2) - m
-        cut.append(round_v([(x, lo), (x + w, lo), (x + w / 2 + 0.01, hi)] if n % 2 == 0 else [(x, hi), (x + w / 2, lo), (x + w, hi)]))
-        x += w / 2 + 5.5; n += 1
-    return s.cut(cut).removeSplitter()
+    # solid, no lightening windows (Kiran 2026-12-07: a rib must survive being dropped; the windows saved only 32 g)
+    cut.append(put_cable(wire_hole(), 0))                     # the solenoid's leads come through here from the latch
+    s = s.cut(cut).removeSplitter()
+    return s.cut(lace_holes(s, put_cable(latch_shadow(), 0), put_cable(wire_hole(), 0), (110.0, ZR1 - 9.0)))
+
+def wire_hole(r=3.0, t=40):
+    """hole through the sheet behind a latch, under the latch's wire slot, in the latch frame"""
+    x, y = K.wire_point(S); return cyl(r, -t, t, x, y)
+
+def latch_shadow():
+    """everything of a latch that covers the sheet it is bolted to (no lace hole may sit under it)"""
+    return K.body(S).fuse(K.lid(S)).fuse(cyl(0.1, -0.01, 0.01, 0, 0))
+
+LACE = dict(d=5.0, pitch=16.0, margin=2.5)
+def lace_holes(sheet, shadow, start, end):
+    """5 mm holes in a row from the wire hole towards end (x, z), for lacing the leads in and out of the sheet like a
+    shoelace; a hole is kept only where it has margin of solid sheet all round and the latch does not cover it"""
+    c = start.BoundBox.Center; x0, z0 = c.x, c.z
+    n = int(math.hypot(end[0] - x0, end[1] - z0) // LACE["pitch"])
+    out = []
+    for i in range(1, n + 1):
+        x = x0 + (end[0] - x0) * i / n; z = z0 + (end[1] - z0) * i / n
+        r = LACE["d"] / 2
+        probe = Part.makeCylinder(r + LACE["margin"], 4 * T, V(x, -2 * T, z), V(0, 1, 0))
+        if probe.common(sheet).Volume < 0.999 * math.pi * (r + LACE["margin"]) ** 2 * T: continue
+        if probe.common(shadow).Volume > 1e-3: continue
+        out.append(Part.makeCylinder(r, 4 * T, V(x, -2 * T, z), V(0, 1, 0)))
+    return out
 
 def round_v(pts, r=2.5):
     w = [V(x, -20, z) for x, z in pts]
@@ -128,15 +148,19 @@ def bulkhead_pos(s):
     """x-z sheet -> its place behind the payload latch"""
     s = s.copy(); s.translate(V(0, -K.ZT / 2 - T / 2, 0)); return rotz(s, P["payload_dir"])
 
-BK_TABS, BK_BOLTS = ((-96.0, -84.0), (72.0, 84.0)), (-75.0, 62.0)
+BK_TABS, BK_BOLTS = ((-81.0, -69.0), (72.0, 84.0)), (-95.0, 62.0)     # the bolt clear of the JF-0530B latch
 def bulkhead():
     x0, x1 = -104.0, 92.0
     s = vsheet([(x0, ZR0), (-30, ZR0), (-24, 14.5), (9.0, 14.5), (14, ZR0), (x1, ZR0), (x1, ZR1), (x0, ZR1)])
     s = s.fuse([vsheet([(a, 0), (b, 0), (b, ZR1 + T), (a, ZR1 + T)]) for a, b in BK_TABS])
     cut = [c for x in BK_BOLTS for c in tslot(x, ZR0, True) + tslot(x, ZR1, False)]
-    holes = mount_holes(); holes.translate(V(-K.A, 0, 0)); holes.rotate(V(0, 0, 0), V(1, 0, 0), -90); holes.translate(V(0, 0, P["payload_bar_z"]))
-    cut += [holes, round_v([(30, 13), (52, 13), (52, 44), (30, 44)]), round_v([(-66, 10), (-42, 10), (-42, 24), (-66, 24)])]
-    return s.cut(cut).removeSplitter()
+    def on_bulkhead(sh):
+        sh = sh.copy(); sh.translate(V(-K.A, 0, 0)); sh.rotate(V(0, 0, 0), V(1, 0, 0), -90); sh.translate(V(0, 0, P["payload_bar_z"])); return sh
+    holes = on_bulkhead(mount_holes())
+    cut += [holes, on_bulkhead(wire_hole()), round_v([(30, 13), (52, 13), (52, 44), (30, 44)]), round_v([(-66, 10), (-42, 10), (-42, 24), (-66, 24)])]
+    s = s.cut(cut).removeSplitter()
+    w = on_bulkhead(wire_hole()).BoundBox.Center
+    return s.cut(lace_holes(s, on_bulkhead(latch_shadow()), on_bulkhead(wire_hole()), (w.x, ZR1 - 6.0)))
 
 def deck_common(z0):
     z1 = z0 + T
@@ -178,13 +202,21 @@ def rim_arc():
     cut = []
     for g in (0.0, 45.0):
         cut += [rect_slot(*TAB_RIM, g, -1, T + 1), cyl(1.6, -1, T + 1, *polar(BOLT_RIM, g))]
-    for g in (-18.5, 63.5):
-        cut.append(cyl(1.6, -1, T + 1, *polar(300, g)))
+    for j in (-22.5, 67.5):                                    # the splice bolts at both ends
+        cut += [cyl(1.6, -1, T + 1, *polar(300, g)) for g in splice_bolt_angles(j) if -22.5 < g < 67.5]
     return s.cut(cut).removeSplitter()
 
-def splice():
-    s = rotz(Part.makeCylinder(P["rim_r1"] - 1, T, V(0, 0, T), V(0, 0, 1), 12).cut(cyl(P["rim_r0"] + 1, 0, 3 * T)), -28.5)
-    return s.cut([cyl(1.6, 0, 3 * T, *polar(300, g)) for g in (-18.5, -26.5)]).removeSplitter()
+SPLICE_HALF = 17.0                                             # each splice reaches 17 deg either side of the joint (ribs are 22.5 deg away)
+def splice_bolt_angles(joint=-22.5):
+    """two M3 bolts each side of a joint, through top splice, rim and bottom splice"""
+    return [joint + d for d in (-13.0, -4.0, 4.0, 13.0)]
+
+def splice(lower=False):
+    """plate over a rim joint (joint at -22.5 deg); one on top and one underneath each joint, bolted through both"""
+    z0 = -T if lower else T
+    s = rotz(Part.makeCylinder(P["rim_r1"] - 1, T, V(0, 0, z0), V(0, 0, 1), 2 * SPLICE_HALF).cut(cyl(P["rim_r0"] + 1, -3 * T, 3 * T)),
+             -22.5 - SPLICE_HALF)
+    return s.cut([cyl(1.6, -3 * T, 3 * T, *polar(300, g)) for g in splice_bolt_angles()]).removeSplitter()
 
 # ------------------------------------------------------------------ payload interface
 SEAT_BOLTS = ((-5.5, -7.0), (5.5, 7.0))
@@ -230,6 +262,11 @@ def yoke():
         pts = [(-11, AD1 + 1), (11, AD1 + 1), (6.0, AD1 + 12), (5.0, BAR_Z + 2.0), (3.0, BAR_Z + 4.2), (-3.0, BAR_Z + 4.2), (-5.0, BAR_Z + 2.0), (-6.0, AD1 + 12)]
         f = Part.Face(Part.makePolygon([V(x, y0, z) for x, z in pts + pts[:1]])).extrude(V(0, y1 - y0, 0))
         s = s.fuse(f)
+    s = s.removeSplitter()
+    top = AD1 + 3.0                                            # round the cheeks' roots into the plate: the payload hangs from them
+    root = [e for e in s.Edges if all(abs(v.Z - top) < 1e-6 for v in e.Vertexes)
+            and any(f.BoundBox.ZMax > top + 0.5 for f in s.ancestorsOfType(e, Part.Face))]
+    s = s.makeFillet(1.0, root)
     s = s.cut([Part.makeCylinder(K.L["press"] / 2, 2 * g + w + 3.6, V(0, -g - w - 0.2, BAR_Z), V(0, 1, 0))] + [cyl(1.6, AD1 - 1, AD1 + 9, x, y) for x, y in YOKE_BOLTS])
     return rotz(s.removeSplitter(), P["payload_dir"])
 def yoke_pin():
@@ -244,7 +281,15 @@ add("Bulkhead", bulkhead_pos(bk), C["ply2"], "Frame", P["ply"])
 for i, g in enumerate(ANG): add(f"Rib_{i}", rotz(rb, g), C["ply2"], "Frame", P["ply"])
 for i in range(4):
     add(f"Rim_{i}", rotz(arc, 90 * i), C["ply"], "Frame", P["ply"])
-    add(f"Splice_{i}", rotz(sp, 90 * i), C["ply2"], "Frame", P["ply"])
+    add(f"Splice_top_{i}", rotz(sp, 90 * i), C["ply2"], "Frame", P["ply"])
+    add(f"Splice_bottom_{i}", rotz(splice(True), 90 * i), C["ply2"], "Frame", P["ply"])
+sb = []
+for i in range(4):
+    for g in splice_bolt_angles(-22.5 + 90 * i):
+        x, y = polar(300, g)
+        sb.append(Part.makeCylinder(1.5, 3 * T + 2.4, V(x, y, -T), V(0, 0, 1)).fuse([Part.makeCylinder(2.75, 1.8, V(x, y, -T - 1.8), V(0, 0, 1)),
+                                                                                     Part.makeCylinder(2.75, 2.4, V(x, y, 2 * T), V(0, 0, 1))]))
+add("Splice_Screws_M3x12", Part.makeCompound(sb), C["steel"], "Frame", 1.25 * len(sb))
 def tbolt(x, y, z_head, up):
     d = 1 if up else -1
     return Part.makeCylinder(1.5, 12, V(x, y, z_head), V(0, 0, d)).fuse([Part.makeCylinder(2.75, 1.8, V(x, y, z_head), V(0, 0, -d)),
@@ -257,18 +302,22 @@ for x in BK_BOLTS:
     p = rot2(x, -K.ZT / 2 - T / 2, P["payload_dir"]); tb += [tbolt(*p, 0, True), tbolt(*p, ZR1 + T, False)]
 add("T_bolts_M3x12", Part.makeCompound(tb), C["steel"], "Frame", 1.25 * len(tb))
 
+# DETAILED_SOLENOID=1: the third-party JF-0530B model in place of the drawn box (not for committed files: not ours to publish)
+_sp = K.solenoid_step(S) if os.environ.get("DETAILED_SOLENOID") else {}
+SOL_STEP = Part.makeCompound(list(_sp.values())) if _sp else None
 def add_latch(tag, put):
     grp = "Latch_" + tag
     add(f"Body_{tag}", put(K.body(S)), C["abs"], grp, ABS)
     add(f"Lid_{tag}", put(K.lid(S)), C["lid"], grp, P["ply"])
     m = K.moving()
     look = dict(fork=("Fork", C["fork"], ABS), bearing=("Bearing", C["steel"], 1.6), bearing_pin=("BearingPin", C["steel"], 0.6),
-                pawl=("Pawl", C["pawl"], ABS), fork_pin=("ForkPin", C["steel"], 0.8), fork_spring=("ForkSpring", C["steel"], 0.12),
+                pawl=("Pawl", C["pawl"], ABS), fork_plunger=("ForkPlunger", C["fork"], ABS), fork_spring=("ForkSpring", C["steel"], 0.12),
                 pawl_spring=("PawlSpring", C["steel"], 0.12))
     for k, sh in m.items():
         nm, col, mat = look[k]
         add(f"{nm}_{tag}", put(sh), col, grp, mat)
     for n, (s, mass) in K.hardware(S, T).items():
+        if n == "Solenoid" and SOL_STEP: s = SOL_STEP                # the detailed model, only with DETAILED_SOLENOID=1
         add(f"{n}_{tag}", put(s), C["sol"] if n == "Solenoid" else C["steel"], grp, mass)
 
 for i in P["latch_points"]:
@@ -306,7 +355,7 @@ WIRING = 20.0
 # ------------------------------------------------------------------ clash check
 def clashes(limit=0.6):
     """real overlaps between different parts; press fits, screws in plastic and springs are skipped"""
-    skip = ("Bolts", "T_bolts", "Screws", "Pivots", "BearingPin", "Spring", "StrikerPin", "Rope", "Washers", "Spacers", "ForkPin")
+    skip = ("Bolts", "T_bolts", "Screws", "Pivots", "BearingPin", "Spring", "StrikerPin", "Rope", "Washers", "Spacers")
     items = [(n, s) for n, s, *_ in PARTS if not any(k in n for k in skip)]
     out = []
     for i in range(len(items)):
@@ -405,52 +454,86 @@ def stand():
     return s.cut([h, round_prism([(-70, -25), (-8, -25), (-8, 8), (-70, 8)], 3, -1, T + 1)] + [cyl(2.6, -1, T + 1, x, 84) for x in (-60, -15, 30)])
 
 def coupon():
-    """fit test: 3 mm pin holes 2.8 to 3.4, M3 self-tapping holes 2.5 to 2.8, and a pocket with the bearing's 4.4 mm bridge"""
+    """fit test: 3 mm pin holes 2.8 to 3.4, M3 self-tapping holes 2.5 to 2.8, slots 3.4 (the bar's throat) and 4.5 to 4.7
+    (the printed fork plunger's channel), and a pocket with the bearing's 4.4 mm bridge"""
     s = round_prism([(0, 0), (92, 0), (92, 24), (0, 24)], 2, 0, 7.6)
     cut = [cyl((2.8 + 0.1 * i) / 2, -1, 9, 7 + 9 * i, 17) for i in range(7)] + [cyl((2.5 + 0.1 * i) / 2, -1, 9, 7 + 9 * i, 7) for i in range(4)]
-    cut += [box(44 + 9 * i, 44 + 9 * i + w, -1, 11, -1, 9) for i, w in enumerate((3.2, 3.3, 3.4, 3.5))]
+    cut += [box(44 + 9 * i, 44 + 9 * i + w, -1, 11, -1, 9) for i, w in enumerate((3.4, 4.5, 4.6, 4.7))]
     cut += [box(79, 90, -1, 11, 1.6, 6.0)]
     return s.cut(cut)
 
 print("files to make:", flush=True)
+pd = os.path.join(OUT, "print"); os.makedirs(pd, exist_ok=True)
+for old in [f for f in os.listdir(pd) if f.endswith(".stl")]: os.remove(os.path.join(pd, old))      # no stale files
 sp_lo, sp_up = K.spacer(True), K.spacer(False)
-for n, s in (("latch_fork_half_lower", K.fork_half_print(False)), ("latch_fork_half_upper", K.fork_half_print(True)), ("latch_pawl", K.pawl()), ("latch_spacer_lower", sp_lo), ("latch_spacer_upper", sp_up),
-             ("latch_body_mini", K.body("mini")), ("latch_body_jf0530", K.body("jf0530")),
+for n, s in (("latch_fork_half_lower", K.fork_half_print(False)), ("latch_fork_half_upper", K.fork_half_print(True)), ("latch_pawl", K.pawl()), ("latch_spacer_lower", sp_lo), ("latch_spacer_upper", sp_up), ("latch_fork_plunger", K.fork_plunger(0)),
+             (f"latch_body_{S}", K.body(S)),
              ("payload_striker", rotz(yoke(), -P["payload_dir"])), ("fit_coupon", coupon())): stl(n, s)
 s = seat(); s.rotate(V(0, 0, 0), V(1, 0, 0), 180); stl("payload_seat", s)
 s = dome(); stl("payload_dome_tpu", s)
-SHEET = (600.0, 400.0)
-flat = dict(deck_bottom=(bd, 1), deck_top=(td, 1), rib=(lay_xz(rb), 8), rim_arc=(rotz(arc, 67.5), 4), splice=(rotz(sp, 112.5), 4), bulkhead=(lay_xz(bk), 1),
-            adapter_lower=(adapter(0), 1), adapter_upper=(adapter(1), 1), latch_lid_mini=(K.lid("mini"), 4), latch_lid_jf0530=(K.lid("jf0530"), 1), test_stand=(stand(), 1))
+flat = dict(deck_bottom=(bd, 1), deck_top=(td, 1), rib=(lay_xz(rb), 8), rim_arc=(rotz(arc, 67.5), 4), splice=(rotz(sp, 112.5), 8), bulkhead=(lay_xz(bk), 1),
+            adapter_lower=(adapter(0), 1), adapter_upper=(adapter(1), 1), **{f"latch_lid_{S}": (K.lid(S), 4)}, test_stand=(stand(), 1))
 d = os.path.join(OUT, "laser"); os.makedirs(d, exist_ok=True)
+for old in [f for f in os.listdir(d) if f.endswith(".dxf")]: os.remove(os.path.join(d, old))      # no stale files from older layouts
 W = {}
 for n, (s, q) in flat.items():
     w = flat_wires(s); bb = Part.makeCompound(w).BoundBox; W[n] = (w, bb, q)
     write_dxf(os.path.join(d, f"{n}_x{q}.dxf"), dxf_edges(w, -bb.XMin, -bb.YMin))
     print(f"  laser/{n}_x{q}.dxf  {bb.XLength:.0f} x {bb.YLength:.0f} mm, qty {q}", flush=True)
-# sheets: simple rows, the four rim arcs nest into each other
-GAP = 4.0; sheets = []
-def place(items):
-    ents = []; box_list = []; x = y = GAP; row = 0.0
-    for n in items:
-        w, bb, _ = W[n]
-        if x + bb.XLength + GAP > SHEET[0]: x = GAP; y += row + GAP; row = 0.0
-        if y + bb.YLength + GAP > SHEET[1]: raise RuntimeError(f"{n} does not fit on the sheet")
-        ents += dxf_edges(w, x - bb.XMin, y - bb.YMin); x += bb.XLength + GAP; row = max(row, bb.YLength)
-    return ents, y + row
-def place_arcs(y, n=4):
-    w, bb, _ = W["rim_arc"]; e = []
-    for i in range(n): e += dxf_edges(w, GAP - bb.XMin, y + GAP + i * (P["rim_r1"] - P["rim_r0"] + 12.0) * 1.0 - bb.YMin)
-    top = y + GAP + (n - 1) * (P["rim_r1"] - P["rim_r0"] + 12.0) + bb.YLength
-    if top > SHEET[1]: raise RuntimeError("arcs do not fit")
-    return e
-s1, y1 = place(["deck_bottom", "deck_top", "rib", "rib", "rib", "rib"])
-s2, y2 = place(["rib", "rib", "rib", "rib"]); s2 += place_arcs(y2)
-s3, y3 = place(["adapter_lower", "adapter_upper", "bulkhead", "latch_lid_mini", "latch_lid_mini", "latch_lid_mini", "latch_lid_mini"] + ["splice"] * 4)
-for i, e in enumerate((s1, s2, s3), 1):
-    write_dxf(os.path.join(d, f"sheet_{i}_ply3mm_600x400.dxf"), e)
-s4, _ = place(["test_stand", "latch_lid_mini", "latch_lid_jf0530"]); write_dxf(os.path.join(d, "bench_test_acrylic3mm.dxf"), s4)
-print("  sheets: 3 of 600 x 400 mm ply, plus the bench test pieces in acrylic", flush=True)
+
+# whole sheets for several sheet or laser bed sizes: shelf packing, a part is turned 90 deg when that fits better,
+# the four rim arcs nest into each other as one block
+GAP = 4.0
+def turned(wires):
+    out = []
+    for w in wires:
+        w = w.copy(); w.rotate(V(0, 0, 0), V(0, 0, 1), 90); out.append(w)
+    return out
+def arc_block(n=4):
+    w, bb, _ = W["rim_arc"]; pitch = P["rim_r1"] - P["rim_r0"] + 12.0; out = []
+    for i in range(n):
+        for wi in w:
+            wi = wi.copy(); wi.translate(V(0, i * pitch, 0)); out.append(wi)
+    return out
+def nest(names, sheet):
+    """part names (repeated for copies) -> one list of DXF entities per sheet"""
+    items = []
+    for n in names:
+        w = arc_block() if n == "rim_arc_block" else W[n][0]
+        items.append((n, w, Part.makeCompound(w).BoundBox))
+    items.sort(key=lambda it: -it[2].XLength * it[2].YLength)
+    sheets = []                                        # dict(shelves=[[y, height, next x]], top, ents)
+    def opts(w, b):
+        t = turned(w); return [(w, b), (t, Part.makeCompound(t).BoundBox)]
+    for n, w, bb in items:
+        o = opts(w, bb); placed = False
+        for sh in sheets:
+            for ww, b in o:                            # an existing shelf
+                for shelf in sh["shelves"]:
+                    if shelf[2] + b.XLength + GAP <= sheet[0] and b.YLength <= shelf[1] + 0.01:
+                        sh["ents"] += dxf_edges(ww, shelf[2] - b.XMin, shelf[0] - b.YMin); shelf[2] += b.XLength + GAP; placed = True; break
+                if placed: break
+            if placed: break
+            fit = [(b.YLength, k) for k, (ww, b) in enumerate(o) if sh["top"] + b.YLength + GAP <= sheet[1] and b.XLength + 2 * GAP <= sheet[0]]
+            if fit:                                    # a new shelf on this sheet, in the lower orientation
+                ww, b = o[min(fit)[1]]; y = sh["top"]
+                sh["shelves"].append([y, b.YLength, 2 * GAP + b.XLength]); sh["top"] = y + b.YLength + GAP
+                sh["ents"] += dxf_edges(ww, GAP - b.XMin, y - b.YMin); placed = True; break
+        if not placed:                                 # a new sheet
+            fit = [(b.YLength, k) for k, (ww, b) in enumerate(o) if b.YLength + 2 * GAP <= sheet[1] and b.XLength + 2 * GAP <= sheet[0]]
+            if not fit: raise RuntimeError(f"{n} does not fit on {sheet[0]} x {sheet[1]}")
+            ww, b = o[min(fit)[1]]
+            sheets.append(dict(shelves=[[GAP, b.YLength, 2 * GAP + b.XLength]], top=2 * GAP + b.YLength, ents=dxf_edges(ww, GAP - b.XMin, GAP - b.YMin)))
+    return [sh["ents"] for sh in sheets]
+ply = ["deck_bottom", "deck_top", "bulkhead", "adapter_lower", "adapter_upper", "rim_arc_block"] + ["rib"] * 8 + ["splice"] * 8 + [f"latch_lid_{S}"] * 4
+for sw, shh in ((600, 400), (900, 600), (1220, 610), (1300, 900)):
+    out = nest(ply, (sw, shh))
+    for i, e in enumerate(out, 1): write_dxf(os.path.join(d, f"ply3mm_{sw}x{shh}_{i}of{len(out)}.dxf"), e)
+    print(f"  laser/ply3mm_{sw}x{shh}_*.dxf: {len(out)} sheet(s)", flush=True)
+for sw, shh in ((305, 305), (600, 400)):
+    out = nest(["test_stand"] + [f"latch_lid_{S}"] * 2, (sw, shh))
+    for i, e in enumerate(out, 1): write_dxf(os.path.join(d, f"bench_acrylic_{sw}x{shh}_{i}of{len(out)}.dxf"), e)
+    print(f"  laser/bench_acrylic_{sw}x{shh}_*.dxf: {len(out)} sheet(s), test stand and two clear lids", flush=True)
 
 # ------------------------------------------------------------------ documents
 def new_doc(name, parts):
@@ -469,7 +552,7 @@ Import.export([o for o in doc.Objects if o.TypeId == "Part::Feature"], os.path.j
 
 def pose(tag, theta, phi, rod, bar_y, dx):
     m = K.moving(theta, phi); hw = K.hardware(S, T); out = []
-    sol = hw["Solenoid"][0]
+    sol = SOL_STEP or hw["Solenoid"][0]
     def t(s): s = s.copy(); s.translate(V(dx, 0, 0)); return s
     out.append((f"Body_{tag}", t(K.body(S)), C["abs"], tag, 0))
     out += [(f"{k}_{tag}", t(v), dict(fork=C["fork"], pawl=C["pawl"]).get(k, C["steel"]), tag, 0) for k, v in m.items()]
@@ -479,8 +562,9 @@ def pose(tag, theta, phi, rod, bar_y, dx):
     if bar_y is not None: out.append((f"Bar_{tag}", t(K.bar(bar_y, 12.0)), C["cable"], tag, 0))
     return out
 PHI_ROD = math.degrees((K.SOLENOIDS[S]["stroke"] - 0.4) / K.L["d"])
-POSES = (pose("1_latched", 0, 0, 0, 0.2, 0) + pose("2_tripped", 0, PHI_ROD, K.SOLENOIDS[S]["stroke"], 0.2, 105)
-         + pose("3_open", K.L["theta_open"], 0, 0, 19.0, 210))
+POSE_DX = 110.0                                                # side by side, clear of each other (the latch is 103 mm long)
+POSES = (pose("1_latched", 0, 0, 0, 0.2, 0) + pose("2_tripped", 0, PHI_ROD, K.SOLENOIDS[S]["stroke"], 0.2, POSE_DX)
+         + pose("3_open", K.L["theta_open"], 0, 0, 19.0, 2 * POSE_DX))
 ldoc = new_doc("CASTOR_latch", POSES)
 rig_f, latch_f = os.path.join(OUT, "CASTOR_payload_rig.FCStd"), os.path.join(OUT, "CASTOR_latch.FCStd")
 ldoc.saveAs(latch_f); doc.saveAs(rig_f)
@@ -512,7 +596,7 @@ if os.environ.get("RIG_SHOTS"):
     lo_sp, up_sp = K.spacer(True), K.spacer(False)
     wsh = K.cyl(3.4, 0, K.L["washer"]).cut(K.cyl(1.6, -1, 1))
     q = K.Q
-    E = [(K.body(S), C["abs"], 0), (hw0["Solenoid"][0], C["sol"], 0), (m0["fork_spring"], C["steel"], 6), (m0["fork_pin"], C["steel"], 12),
+    E = [(K.body(S), C["abs"], 0), (hw0["Solenoid"][0], C["sol"], 0), (m0["fork_spring"], C["steel"], 6), (m0["fork_plunger"], C["fork"], 12),
          (at(wsh, 0, 0, K.ZF - K.L["washer"]), C["al"], 14), (at(wsh, q[0], q[1], K.Z0), C["al"], 14),
          (at(lo_sp, q[0], q[1], K.Z0 + K.L["washer"]), C["al"], 17), (m0["pawl_spring"], C["steel"], 20),
          (K.fork_half(False), C["fork"], 24), (m0["pawl"], C["pawl"], 26), (m0["bearing"], C["steel"], 30), (m0["bearing_pin"], C["steel"], 40),
