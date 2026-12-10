@@ -2,7 +2,7 @@
 #   freecadcmd payload_rig.py     geometry, clash check, mass report, STEP, print/*.stl, laser/*.dxf
 #   freecad payload_rig.py        the same plus colours and .FCStd; RIG_SHOTS=1 also writes screenshots
 # Units mm. z = 0 is the underside of the bottom deck. x points at rib 0. Ribs every 45 deg.
-import math, os, sys
+import json, math, os, sys
 HERE = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
 sys.path.insert(0, HERE)
 import importlib
@@ -29,6 +29,8 @@ P = dict(
     dome_r=7.0, squash=0.8,    # TPU dome radius and how much the latch squeezes the domes
     ply=0.60e-3,               # g/mm3, assumed: weigh a sheet
 )
+if os.environ.get("RIG_LATCHES"):          # e.g. RIG_LATCHES=0,2,4,6 for a 4-drone setup (castor-main setups/)
+    P["latch_points"] = tuple(int(x) for x in os.environ["RIG_LATCHES"].split(","))
 T = P["t"]; H = P["rib_h"]
 ZR0, ZR1 = T, T + H                    # ribs
 ANG = [45.0 * i for i in range(8)]
@@ -415,6 +417,77 @@ off = math.degrees(math.atan2(-(T / 2 + K.ZT / 2), P["anchor_r"]))
 lines.append(f"  cable bars: radius {math.hypot(P['anchor_r'], T / 2 + K.ZT / 2):.1f} mm, height {P['anchor_z']:.0f} mm, at 45 deg steps, all {off:+.2f} deg from their rib")
 report = "\n".join(lines); print(report, flush=True)
 open(os.path.join(OUT, "mass_report.txt"), "w").write(report + "\n")
+
+# ------------------------------------------------------------------ physics.yaml (castor-main setups/<name>/rig/)
+# Each body's mass, centre of mass and inertia about that centre, in SI units, in the rig frame (z = 0 under the bottom
+# deck, x towards rib 0), and the cable anchor of every latch rib. Density parts use FreeCAD's inertia per solid; bought
+# parts given in grams are taken as uniform over their solid. Estimated, like the mass report: replace with weighed
+# numbers when the rig exists.
+def body_inertia(shape, mat):
+    """(mass g, centre of mass mm, inertia about it g mm2 as 3x3) of one part."""
+    sols = [x for x in shape.Solids if x.Volume > 1e-9]
+    vol = sum(x.Volume for x in sols)
+    if not sols:
+        return mat if mat >= 0.1 else 0.0, shape.BoundBox.Center, [[0.0] * 3 for _ in range(3)]
+    rho = mat if mat < 0.1 else mat / vol
+    c = sum((x.CenterOfMass * x.Volume for x in sols), V()) * (1 / vol)
+    out = [[0.0] * 3 for _ in range(3)]
+    for x in sols:
+        M, mi, d = x.MatrixOfInertia, rho * x.Volume, x.CenterOfMass - c
+        own = ((M.A11, M.A12, M.A13), (M.A21, M.A22, M.A23), (M.A31, M.A32, M.A33))
+        dv, dd = (d.x, d.y, d.z), d.x ** 2 + d.y ** 2 + d.z ** 2
+        for a in range(3):
+            for b in range(3):
+                out[a][b] += rho * own[a][b] + mi * ((dd if a == b else 0.0) - dv[a] * dv[b])
+    return rho * vol, c, out
+
+
+def combine(items):
+    """(mass, centre, inertia about the centre) of point-free bodies [(m, c, I)], parallel-axis theorem."""
+    M = sum(m for m, _, _ in items)
+    c = sum((cc * m for m, cc, _ in items), V()) * (1 / M)
+    out = [[0.0] * 3 for _ in range(3)]
+    for m, cc, inn in items:
+        d = cc - c
+        dv, dd = (d.x, d.y, d.z), d.x ** 2 + d.y ** 2 + d.z ** 2
+        for a in range(3):
+            for b in range(3):
+                out[a][b] += inn[a][b] + m * ((dd if a == b else 0.0) - dv[a] * dv[b])
+    return M, c, out
+
+
+def si(m, c, inn):
+    return {"mass_kg": round(m * 1e-3, 5), "center_of_mass_m": [round(v * 1e-3, 5) for v in (c.x, c.y, c.z)],
+            "inertia_kg_m2": [[round(v * 1e-9, 8) for v in row] for row in inn]}
+
+
+per_part = {n: (g, body_inertia(sh, m)) for n, sh, _, g, m in PARTS}
+wiring = (WIRING, V(0, 0, Z0), [[0.0] * 3 for _ in range(3)])
+rig_items = [b for g, b in per_part.values() if g not in ("Payload", "Cables")] + [wiring]
+payload_items = [b for g, b in per_part.values() if g == "Payload"]
+r_bar = math.hypot(P["anchor_r"], T / 2 + K.ZT / 2)
+anchors = [[round(v * 1e-3, 5) for v in (r_bar * math.cos(math.radians(ANG[i] + off)),
+                                        r_bar * math.sin(math.radians(ANG[i] + off)), P["anchor_z"])]
+           for i in P["latch_points"]]
+physics = {
+    "source": "castor-cad/payload_rig.py",
+    "estimated": True,
+    "assumptions": lines[0].split("(", 1)[1].rstrip(")"),
+    "solenoid": S,
+    "latch_points": list(P["latch_points"]),
+    "anchor_angles_deg": [round(ANG[i] + off, 3) for i in P["latch_points"]],
+    "anchors_m": anchors,
+    "bodies": {"rig": si(*combine(rig_items))},
+}
+if payload_items:
+    physics["bodies"]["payload"] = si(*combine(payload_items))
+    physics["bodies"]["rig_with_payload"] = si(*combine(rig_items + payload_items))
+with open(os.path.join(OUT, "physics.yaml"), "w") as fh:
+    fh.write("# Written by castor-cad/payload_rig.py: estimated, not weighed. SI units, rig frame (z = 0 under the bottom\n"
+             "# deck, x towards rib 0). Copy into castor-main setups/<name>/rig/ for the setup with these latch points.\n")
+    json.dump(physics, fh, indent=2)   # JSON is YAML: no PyYAML needed in FreeCAD's Python
+    fh.write("\n")
+print("physics.yaml:", {k: v["mass_kg"] for k, v in physics["bodies"].items()}, "kg", flush=True)
 
 # ------------------------------------------------------------------ print/*.stl and laser/*.dxf
 def stl(name, shape):
