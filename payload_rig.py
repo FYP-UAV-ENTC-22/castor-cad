@@ -1,5 +1,5 @@
 # CASTOR payload rig v0.2: laser-cut slot-together wheel + printed latches (latch.py). FreeCAD 1.0 generator.
-#   freecadcmd payload_rig.py     geometry, clash check, mass report, STEP, print/*.stl, laser/*.dxf
+#   freecadcmd payload_rig.py     geometry, clash check, mass report, physics.yaml, meshes/, STEP, print/*.stl, laser/*.dxf
 #   freecad payload_rig.py        the same plus colours and .FCStd; RIG_SHOTS=1 also writes screenshots
 # Units mm. z = 0 is the underside of the bottom deck. x points at rib 0. Ribs every 45 deg.
 import json, math, os, sys
@@ -481,6 +481,10 @@ physics = {
 }
 if payload_items:
     physics["bodies"]["payload"] = si(*combine(payload_items))
+    # its outline, for a simulator's collision shape: the axis-aligned box around it, rig frame
+    pbb = Part.makeCompound([sh for n, sh, _, g, m in PARTS if g == "Payload"]).BoundBox
+    physics["bodies"]["payload"]["box_m"] = {"min": [round(v * 1e-3, 5) for v in (pbb.XMin, pbb.YMin, pbb.ZMin)],
+                                             "max": [round(v * 1e-3, 5) for v in (pbb.XMax, pbb.YMax, pbb.ZMax)]}
     physics["bodies"]["rig_with_payload"] = si(*combine(rig_items + payload_items))
 with open(os.path.join(OUT, "physics.yaml"), "w") as fh:
     fh.write("# Written by castor-cad/payload_rig.py: estimated, not weighed. SI units, rig frame (z = 0 under the bottom\n"
@@ -488,6 +492,38 @@ with open(os.path.join(OUT, "physics.yaml"), "w") as fh:
     json.dump(physics, fh, indent=2)   # JSON is YAML: no PyYAML needed in FreeCAD's Python
     fh.write("\n")
 print("physics.yaml:", {k: v["mass_kg"] for k, v in physics["bodies"].items()}, "kg", flush=True)
+
+# ------------------------------------------------------------------ meshes/ (castor-main setups/<name>/rig/meshes/)
+# What the rig looks like, for the simulators: visual only, their collisions stay simple shapes. One binary STL per
+# body (rig, payload) and colour, in metres in the rig frame, and meshes.yaml listing them with their colours. Coarse
+# on purpose (0.5 mm chord, 0.35 rad): a picture, not a part to make. The cables are left out: the simulators draw
+# their own.
+MESH_DEFLECTION = (0.5, 0.35)
+MESH_DEFLECTION_SMALL = (2.0, 0.8)   # the steel: screws, pins and springs, small and many; finer they are megabytes
+def write_meshes():
+    d = os.path.join(OUT, "meshes"); os.makedirs(d, exist_ok=True)
+    to_m = App.Matrix(); to_m.scale(1e-3, 1e-3, 1e-3)
+    groups = {}
+    for n, sh, col, g, _ in PARTS:
+        if g == "Cables": continue
+        groups.setdefault(("payload" if g == "Payload" else "rig", tuple(round(c, 3) for c in col)), []).append(sh)
+    items, count = [], {}
+    for (body, col), shapes in sorted(groups.items()):
+        count[body] = count.get(body, 0) + 1
+        name = f"{body}_{count[body]}.stl"
+        lin, ang = MESH_DEFLECTION_SMALL if col == tuple(round(c, 3) for c in C["steel"]) else MESH_DEFLECTION
+        mesh = MeshPart.meshFromShape(Shape=Part.makeCompound(shapes), LinearDeflection=lin, AngularDeflection=ang)
+        mesh.transform(to_m)
+        mesh.write(os.path.join(d, name))
+        items.append({"file": name, "body": body, "colour": list(col), "triangles": mesh.CountFacets})
+    with open(os.path.join(d, "meshes.yaml"), "w") as fh:
+        fh.write("# Written by castor-cad/payload_rig.py: what the rig looks like (visual only). Binary STL, metres, rig\n"
+                 "# frame (z = 0 under the bottom deck, x towards rib 0); `body` says which body of physics.yaml it moves with.\n")
+        json.dump({"source": "castor-cad/payload_rig.py", "latch_points": list(P["latch_points"]), "meshes": items}, fh,
+                  indent=2)
+        fh.write("\n")
+    print(f"meshes/: {len(items)} STL, {sum(i['triangles'] for i in items)} triangles", flush=True)
+write_meshes()
 
 # ------------------------------------------------------------------ print/*.stl and laser/*.dxf
 def stl(name, shape):

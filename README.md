@@ -19,7 +19,8 @@ short pulse to a solenoid releases it, also under load.
 | `CASTOR_latch.FCStd` | The latch latched, tripped and open, side by side |
 | `latch_exploded.png` | The latch's parts in assembly order |
 | `print/*.stl` | Parts to print, already lying on their print side |
-| `physics.yaml` | Each body's mass, centre of mass and inertia (the rig, the payload, both together) in SI units, and the cable anchor of every latch rib. Estimated from the same densities as the mass report; castor-main copies it into the setup that uses these latch points |
+| `physics.yaml` | Each body's mass, centre of mass and inertia (the rig, the payload, both together) in SI units, and the cable anchor of every latch rib. Estimated from the same densities as the mass report; castor-main copies it into the setup that uses these latch points. The payload also gets its outline box, for a simulator's collision shape |
+| `meshes/` | What the rig looks like, for the simulators: one binary STL per body (rig, payload) and colour, in metres in the rig frame, coarse on purpose, and `meshes.yaml` listing them. castor-main copies it next to `physics.yaml` |
 | `laser/*.dxf` | Parts to cut: one file per part (quantity in the name), and whole sheets for several sheet sizes (`ply3mm_<width>x<height>_<n>of<total>.dxf`, `bench_acrylic_...`). Kerf is not compensated. |
 
 ```bash
