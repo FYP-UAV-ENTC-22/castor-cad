@@ -19,6 +19,7 @@ short pulse to a solenoid releases it, also under load.
 | `CASTOR_latch.FCStd` | The latch latched, tripped and open, side by side |
 | `latch_exploded.png` | The latch's parts in assembly order |
 | `print/*.stl` | Parts to print, already lying on their print side |
+| `physics.yaml` | Each body's mass, centre of mass and inertia (the rig, the payload, both together) in SI units, and the cable anchor of every latch rib. Estimated from the same densities as the mass report; castor-main copies it into the setup that uses these latch points |
 | `laser/*.dxf` | Parts to cut: one file per part (quantity in the name), and whole sheets for several sheet sizes (`ply3mm_<width>x<height>_<n>of<total>.dxf`, `bench_acrylic_...`). Kerf is not compensated. |
 
 ```bash
@@ -26,6 +27,7 @@ freecad payload_rig.py                  # build everything and show it
 RIG_SHOTS=1 freecadcmd payload_rig.py   # no window: files and pictures
 freecadcmd latch_check.py               # check the latch
 SOL=mini freecadcmd payload_rig.py      # everything for the other solenoid (also works for latch_check.py)
+RIG_LATCHES=0,2,4,6 freecadcmd payload_rig.py   # latches on other ribs (here: four drones, 90 degrees apart)
 ```
 
 Measure the sheet you bought and set `t` in `payload_rig.py` before cutting. Units are
