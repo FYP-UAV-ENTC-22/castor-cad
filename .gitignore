@@ -6,3 +6,7 @@ mass_report.txt
 # third-party solenoid models (private copy in castor-dev-docs) and local zips for the print shop
 grabcad/
 print/*.zip
+
+# their home is castor-main setups/<name>/rig/ (physics.yaml, meshes/)
+physics.yaml
+meshes/
