@@ -65,8 +65,12 @@ R_POST = 3.6
 
 # fork plunger: a printed bar with a round nose, pushed by a compression spring, both in a U channel closed by the lid.
 # The spring is ballpoint-pen size (wire 0.4, OD 4, free 20), so a pen spring or a cheap bought one fits.
+# The plunger is taller than the spring, so a full-width tail runs back over the spring, under the lid: with the fork open
+# 12 mm of the plunger is still in the channel (3.4 mm without the tail, where the tilted fork could tip and jam it). The
+# tail does not touch the spring and ends short of the channel's end, so the spring's length and force do not change.
 H_FLAT = 5.5                       # the fork's underside is flat, this far below the pivot
-PL = dict(w=4.2, length=12.0, gap=0.3)                                      # plunger width, nose tip to spring face, gap to the lid
+PL = dict(w=4.2, length=12.0, gap=0.3, tail=9.0, over=2.25, ch=0.3)        # plunger width, nose tip to spring face, gap to the lid, tail
+                                                                            # length behind the spring face, its underside above ZM, edge chamfer
 NOSE_R = PL["w"] / 2
 FP = dict(x=8.0, seat=-28.0, mouth=-8.0)                                    # fork plunger line, spring seat, channel mouth
 SPRINGS = dict(fork=dict(od=4.0, wire=0.40, free=20.0, coils=14))           # active coils; measure yours
@@ -252,10 +256,21 @@ def fork_lever(theta):
 PL_Z0 = ZM - CH / 2 + 0.05                                      # the plunger slides on the channel floor
 PL_Z1 = Z1 - PL["gap"]                                          # and stays just under the lid, so it cannot tip
 def fork_plunger(theta=0.0):
-    """printed plunger in its place: a bar with a round nose (round in the plane of the latch, so it prints true lying flat)"""
+    """printed plunger in its place: a bar with a round nose (round in the plane of the latch, so it prints true lying flat)
+    and a tail over the spring. The edges next to the lid are chamfered: they are the first layer when it is printed."""
     yf, r = fork_plunger_y(theta), NOSE_R
-    s = box(FP["x"] - r, FP["x"] + r, yf + r - PL["length"], yf, PL_Z0, PL_Z1).fuse(cyl(r, PL_Z0, PL_Z1, FP["x"], yf))
-    return s.removeSplitter()
+    ys = yf + r - PL["length"]                                  # spring face
+    s = box(FP["x"] - r, FP["x"] + r, ys, yf, PL_Z0, PL_Z1).fuse([cyl(r, PL_Z0, PL_Z1, FP["x"], yf),
+        box(FP["x"] - r, FP["x"] + r, ys - PL["tail"], ys + 1, ZM + PL["over"], PL_Z1)]).removeSplitter()
+    return s.makeChamfer(PL["ch"], [e for e in s.Edges if e.BoundBox.ZMin > PL_Z1 - 1e-4])
+
+def fork_plunger_print():
+    """the same part upside down, as it is printed: the side next to the lid on the bed, so the tail needs no support"""
+    s = fork_plunger(0); s.rotate(V(FP["x"], 0, ZM), V(0, 1, 0), 180); return s
+
+def plunger_guide(theta=0.0):
+    """how much of the plunger is inside the channel, mm"""
+    return FP["mouth"] - (fork_plunger_y(theta) + NOSE_R - PL["length"] - PL["tail"])
 
 def plungers(theta=0.0, phi=0.0):
     """plunger and springs in a given pose: name -> shape"""
