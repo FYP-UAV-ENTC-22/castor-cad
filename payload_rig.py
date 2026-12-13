@@ -588,7 +588,7 @@ print("files to make:", flush=True)
 pd = os.path.join(OUT, "print"); os.makedirs(pd, exist_ok=True)
 for old in [f for f in os.listdir(pd) if f.endswith(".stl")]: os.remove(os.path.join(pd, old))      # no stale files
 sp_lo, sp_up = K.spacer(True), K.spacer(False)
-for n, s in (("latch_fork_half_lower", K.fork_half_print(False)), ("latch_fork_half_upper", K.fork_half_print(True)), ("latch_pawl", K.pawl()), ("latch_spacer_lower", sp_lo), ("latch_spacer_upper", sp_up), ("latch_spacer_fork", K.spacer(fork=True)), ("latch_fork_plunger", K.fork_plunger(0)),
+for n, s in (("latch_fork_half_lower", K.fork_half_print(False)), ("latch_fork_half_upper", K.fork_half_print(True)), ("latch_pawl", K.pawl()), ("latch_spacer_lower", sp_lo), ("latch_spacer_upper", sp_up), ("latch_spacer_fork", K.spacer(fork=True)), ("latch_fork_plunger", K.fork_plunger_print()),
              (f"latch_body_{S}", K.body(S)),
              ("payload_striker", rotz(yoke(), -P["payload_dir"])), ("fit_coupon", coupon())): stl(n, s)
 s = seat(); s.rotate(V(0, 0, 0), V(1, 0, 0), 180); stl("payload_seat", s)

@@ -78,6 +78,12 @@ check("fork plunger keeps touching the fork up to the stop", all(vol(K.plungers(
 check("pawl clicks in once the fork is pushed past closed", need[-1] == 0.0 and need[-2] == 0.0)
 open_hit = next((t for t in [L["theta_open"] + 0.5 * k for k in range(1, 30)] if vol(rot(nose0, t), fixed) > TOL), None)
 check("the open fork lands on its stop", open_hit is not None and open_hit < L["theta_open"] + 3, f"stop at {open_hit} deg")
+over = next((-0.5 * k for k in range(8, 41) if vol(rot(nose0, -0.5 * k), fixed) > TOL), -20.0)     # turned hard past closed, the fork hits the body here
+g_open, play = K.plunger_guide(open_hit or L["theta_open"]), K.CH - K.PL["w"]
+print(f"  fork plunger inside its channel: {K.plunger_guide(0):.1f} mm latched, {g_open:.1f} mm with the fork on its open stop, where it can tip "
+      f"{math.degrees(math.atan(play / g_open)):.1f} deg; room behind its tail {K.FP['mouth'] - K.FP['seat'] - K.plunger_guide(over):.1f} mm with the fork turned {-over} deg past closed, where it hits the body")
+check("open fork: the plunger is still in its channel by 2 widths or more", g_open > 2 * K.PL["w"], f"{g_open:.1f} mm")
+check("the plunger's tail never reaches the channel's end", K.FP["mouth"] - K.FP["seat"] - K.plunger_guide(over) > 0.1)
 
 print("3 springs")
 def wahl(c): return (4 * c - 1) / (4 * c - 4) + 0.615 / c
@@ -98,19 +104,33 @@ print(f"  pawl torsion spring wire {ts['wire']}, {ts['coils']} coils, ID {ts['co
       f"stress {sig:.0f} MPa, coil ID shrinks to {ids:.2f} mm")
 check("torsion spring stress below 1600 MPa (60 % of music wire strength, bending)", sig < 1600)
 check("torsion coil stays loose on the 3 mm pin", ids > 3.05)
+def plunger_push(th, mu, mu_wall, closing=False):
+    """push of the fork plunger on the fork, normal to the fork's flat, N, and its torque on the fork, N mm. The tilted flat
+    pushes the nose sideways; the plunger is held by the channel's mouth on one side and by its own back end on the other,
+    so the less of it is in the channel, the harder it presses on the walls. Friction mu on the flat, mu_wall on the walls.
+    closing=True: the fork is being pushed shut; None = the plunger jams in its channel."""
+    t = math.radians(th); r = K.NOSE_R; s, d = (-1, 1) if closing else (1, -1)
+    side = math.sin(t) + s * mu * math.cos(t)                          # per N of push: sideways, and back down the channel
+    down = math.cos(t) - s * mu * math.sin(t)
+    h = K.fork_plunger_y(th) + r * math.cos(t) - K.FP["mouth"]         # contact point ahead of the channel's mouth
+    back = (h * side - r * math.sin(t) * down - r * d * mu_wall * side) / K.plunger_guide(th)
+    net = down - d * mu_wall * (abs(side) + 2 * max(back, 0.0))
+    if net <= 0: return None
+    N = kf * (f["free"] - K.spring_len(th)) / net
+    return N, N * (K.fork_lever(th) - s * mu * K.H_FLAT)
 def tau_fork(th, mu, mu_wall=None):
-    """opening torque from the fork plunger, N mm. The tilted flat pushes the plunger sideways onto the channel wall, so
-    the push normal to the flat is F / (cos + mu_wall sin); friction mu along the flat acts at lever H_FLAT.
-    The plunger is printed and slides in a printed channel: mu_wall defaults to mu + 0.1."""
-    t = math.radians(th)
-    mw = mu + 0.1 if mu_wall is None else mu_wall
-    F = kf * (f["free"] - K.spring_len(th))
-    return F / (math.cos(t) + mw * abs(math.sin(t))) * (K.fork_lever(th) - mu * K.H_FLAT)
+    """opening torque from the fork plunger, N mm. The plunger is printed and slides in a printed channel: mu_wall
+    defaults to mu + 0.1."""
+    return plunger_push(th, mu, mu + 0.1 if mu_wall is None else mu_wall)[1]
 def pawl_spring_torque(ph):
     """clockwise (holding) torque of the torsion spring on the pawl, N mm"""
     return K.torsion_torque(ph)[0]
 print("  fork opening torque, N mm, friction on the flat 0.12 / 0.30 (channel wall 0.1 more): " + "  ".join(f"{t}:{tau_fork(t, .12):.1f}/{tau_fork(t, .3):.1f}" for t in (0, 20, 40, 60, L["theta_open"])))
 check("fork spring opens the fork all the way even at friction 0.3 (wall 0.4)", min(tau_fork(t, .3) for t in range(0, int(L["theta_open"]) + 1)) > 0.3)
+shut = {mu: [plunger_push(t, mu, mu, True) for t in range(0, int(L["theta_open"]) + 1)] for mu in (0.12, 0.3, 0.4)}
+for mu, v in shut.items():
+    print(f"  pushing the fork shut, friction {mu}: " + ("the plunger JAMS" if None in v else f"{max(x[1] for x in v):.1f} N mm at most"))
+check("the plunger never jams while the fork is pushed shut, even at friction 0.4", all(None not in v for v in shut.values()))
 
 print("4 the bar")
 ys = [-1.6 + 0.1 * i for i in range(197)]
