@@ -324,7 +324,7 @@ def add_latch(tag, put):
     grp = "Latch_" + tag
     add(f"Body_{tag}", put(K.body(S)), C["abs"], grp, ABS)
     add(f"Lid_{tag}", put(K.lid(S)), C["lid"], grp, P["ply"])
-    m = K.moving()
+    m = K.moving(sol=S)
     look = dict(fork=("Fork", C["fork"], ABS), bearing=("Bearing", C["steel"], 1.6), bearing_pin=("BearingPin", C["steel"], 0.6),
                 pawl=("Pawl", C["pawl"], ABS), fork_plunger=("ForkPlunger", C["fork"], ABS), fork_spring=("ForkSpring", C["steel"], 0.12),
                 pawl_spring=("PawlSpring", C["steel"], 0.12))
@@ -588,11 +588,13 @@ print("files to make:", flush=True)
 pd = os.path.join(OUT, "print"); os.makedirs(pd, exist_ok=True)
 for old in [f for f in os.listdir(pd) if f.endswith(".stl")]: os.remove(os.path.join(pd, old))      # no stale files
 sp_lo, sp_up = K.spacer(True), K.spacer(False)
-for n, s in (("latch_fork_half_lower", K.fork_half_print(False)), ("latch_fork_half_upper", K.fork_half_print(True)), ("latch_pawl", K.pawl()), ("latch_spacer_lower", sp_lo), ("latch_spacer_upper", sp_up), ("latch_spacer_fork", K.spacer(fork=True)), ("latch_fork_plunger", K.fork_plunger_print()),
+for n, s in (("latch_fork_half_lower", K.fork_half_print(False)), ("latch_fork_half_upper", K.fork_half_print(True)), ("latch_pawl", K.pawl(S)), ("latch_spacer_lower", sp_lo), ("latch_spacer_upper", sp_up), ("latch_spacer_fork", K.spacer(fork=True)), ("latch_fork_plunger", K.fork_plunger_print()),
              (f"latch_body_{S}", K.body(S)),
              ("payload_striker", rotz(yoke(), -P["payload_dir"])), ("fit_coupon", coupon())): stl(n, s)
 s = seat(); s.rotate(V(0, 0, 0), V(1, 0, 0), 180); stl("payload_seat", s)
 s = dome(); stl("payload_dome_tpu", s)
+# only for pawls printed before the pad was part of them: glue one on each, the foot round the end of the tail
+if K.pad_t(S): stl("latch_pawl_pad", K.pawl_pad(S))
 flat = dict(deck_bottom=(bd, 1), deck_top=(td, 1), rib=(lay_xz(rb), 8), rim_arc=(rotz(arc, 67.5), 4), splice=(rotz(sp, 112.5), 8), bulkhead=(lay_xz(bk), 1),
             adapter_lower=(adapter(0), 1), adapter_upper=(adapter(1), 1), **{f"latch_lid_{S}": (K.lid(S), 4)}, test_stand=(stand(), 1))
 d = os.path.join(OUT, "laser"); os.makedirs(d, exist_ok=True)
@@ -658,6 +660,9 @@ for sw, shh in ((305, 305), (600, 400)):
     print(f"  laser/bench_acrylic_{sw}x{shh}_*.dxf: {len(out)} sheet(s), test stand and two clear lids", flush=True)
 
 # ------------------------------------------------------------------ documents
+def transparency(name, group):
+    return 60 if group == "Payload" else 65 if name.startswith("Lid") else 0
+
 def new_doc(name, parts):
     doc = App.newDocument(name); grp = {}
     for n, s, col, g, _ in parts:
@@ -665,15 +670,72 @@ def new_doc(name, parts):
         o = doc.addObject("Part::Feature", n); o.Shape = s; grp[g].addObject(o)
         if App.GuiUp:
             o.ViewObject.ShapeColor = col
-            if g == "Payload": o.ViewObject.Transparency = 60
-            if n.startswith("Lid"): o.ViewObject.Transparency = 65
+            o.ViewObject.Transparency = transparency(n, g)
     doc.recompute(); return doc
+
+def write_view_data(path, parts):
+    """`freecadcmd` has no GUI, so FreeCAD saves the shapes and no view data at all: opened in the FreeCAD window the
+    file is grey and every part is hidden. Put the view data into the saved file by hand. An .FCStd is a zip; the
+    window reads `GuiDocument.xml` from it, with one entry per object, and each object's colour in its own little
+    binary file (App::PropertyMaterialList version 3: the count, then one material of 72 bytes). Everything but the
+    diffuse colour and the transparency is FreeCAD 1.0's default material, copied from a file it saved itself; get
+    the layout wrong and FreeCAD drops the whole lot, colours and visibility with it."""
+    import struct, zipfile
+    DEFAULT_UUID = b"7f9fd73b-50c9-41d8-b7b2-575a030c1eeb"
+    def material(col, transp):
+        r, g, b = (max(0, min(255, int(round(v * 255)))) for v in col)
+        return (struct.pack("<I", 1)
+                + bytes((0xFF, 0x55, 0x55, 0x55))        # ambient, as [alpha, blue, green, red]
+                + bytes((0x00, b, g, r))                 # diffuse: the part's colour
+                + bytes((0xFF, 0x88, 0x88, 0x88))        # specular
+                + bytes((0xFF, 0x00, 0x00, 0x00))        # emissive
+                + struct.pack("<ffII", 0.9, transp / 100.0, 0, 0)
+                + struct.pack("<I", len(DEFAULT_UUID)) + DEFAULT_UUID)
+    mats, views = {}, []
+    for n, _, col, g, _ in parts:
+        t = transparency(n, g); f = f"ShapeAppearance{len(mats) or ''}"; mats[f] = material(col, t)
+        views.append(f"""        <ViewProvider name="{n}" expanded="0">
+            <Properties Count="3" TransientCount="0">
+                <Property name="ShapeAppearance" type="App::PropertyMaterialList" status="1">
+                    <MaterialList file="{f}" version="3"/>
+                </Property>
+                <Property name="Transparency" type="App::PropertyPercent" status="1">
+                    <Integer value="{t}"/>
+                </Property>
+                <Property name="Visibility" type="App::PropertyBool" status="1">
+                    <Bool value="true"/>
+                </Property>
+            </Properties>
+        </ViewProvider>""")
+    for g in dict.fromkeys(p[3] for p in parts):                      # the groups: visible, nothing to colour
+        views.append(f"""        <ViewProvider name="{g}" expanded="0">
+            <Properties Count="1" TransientCount="0">
+                <Property name="Visibility" type="App::PropertyBool" status="1">
+                    <Bool value="true"/>
+                </Property>
+            </Properties>
+        </ViewProvider>""")
+    # FreeCAD's reader wants all three blocks: it reads Expand because the HasExpansion attribute is there, and
+    # Camera whether or not there is one. Leave either out and it gives up on the file, silently but for one line.
+    cam = ("OrthographicCamera {&#10;  viewportMapping ADJUST_CAMERA&#10;  position 0 0 1&#10;  orientation 0 0 1  0&#10;"
+           "  nearDistance 0.999&#10;  farDistance 10.01&#10;  aspectRatio 1&#10;  focalDistance 5&#10;  height 400&#10;&#10;}&#10;")
+    xml = ("<?xml version='1.0' encoding='utf-8'?>\n<!-- Written by castor-cad/payload_rig.py: FreeCAD run without a"
+           " window saves no view data -->\n<Document SchemaVersion=\"1\" HasExpansion=\"1\">\n    <Expand />\n"
+           f"    <ViewProviderData Count=\"{len(views)}\">\n" + "\n".join(views) +
+           f"\n    </ViewProviderData>\n    <Camera settings=\"{cam}\"/>\n</Document>\n")
+    old = zipfile.ZipFile(path)
+    keep = [(i, old.read(i.filename)) for i in old.infolist() if i.filename not in mats and i.filename != "GuiDocument.xml"]
+    old.close()
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for i, data in keep: z.writestr(i, data)
+        z.writestr("GuiDocument.xml", xml)
+        for f, data in mats.items(): z.writestr(f, data)
 import Import
 doc = new_doc("CASTOR_payload_rig", PARTS)
 Import.export([o for o in doc.Objects if o.TypeId == "Part::Feature"], os.path.join(OUT, "CASTOR_payload_rig.step"))
 
 def pose(tag, theta, phi, rod, bar_y, dx):
-    m = K.moving(theta, phi); hw = K.hardware(S, T); out = []
+    m = K.moving(theta, phi, S); hw = K.hardware(S, T); out = []
     sol = SOL_STEP or hw["Solenoid"][0]
     def t(s): s = s.copy(); s.translate(V(dx, 0, 0)); return s
     out.append((f"Body_{tag}", t(K.body(S)), C["abs"], tag, 0))
@@ -683,13 +745,16 @@ def pose(tag, theta, phi, rod, bar_y, dx):
     out += [(f"Pivots_{tag}", t(hw["Pivots"][0]), C["steel"], tag, 0)]
     if bar_y is not None: out.append((f"Bar_{tag}", t(K.bar(bar_y, 12.0)), C["cable"], tag, 0))
     return out
-PHI_ROD = math.degrees((K.SOLENOIDS[S]["stroke"] - 0.4) / K.L["d"])
+# as far as the rod can turn the pawl: its whole stroke less the clearance it crosses before it touches the pad
+PHI_ROD = K.rod_phi(K.SOLENOIDS[S]["stroke"] - K.rod_gap(S), S)
 POSE_DX = 110.0                                                # side by side, clear of each other (the latch is 103 mm long)
 POSES = (pose("1_latched", 0, 0, 0, 0.2, 0) + pose("2_tripped", 0, PHI_ROD, K.SOLENOIDS[S]["stroke"], 0.2, POSE_DX)
          + pose("3_open", K.L["theta_open"], 0, 0, 19.0, 2 * POSE_DX))
 ldoc = new_doc("CASTOR_latch", POSES)
 rig_f, latch_f = os.path.join(OUT, "CASTOR_payload_rig.FCStd"), os.path.join(OUT, "CASTOR_latch.FCStd")
 ldoc.saveAs(latch_f); doc.saveAs(rig_f)
+if not App.GuiUp:                                              # the window sets these itself; freecadcmd cannot
+    write_view_data(latch_f, POSES); write_view_data(rig_f, PARTS)
 if App.GuiUp:
     import FreeCADGui as Gui
     for dn, view in (("CASTOR_latch", "viewTop"), ("CASTOR_payload_rig", "viewIsometric")):
@@ -712,7 +777,7 @@ if os.environ.get("RIG_SHOTS"):
     render.picture(out("cable_latch"), it(lambda n, g: n in ("Rib_0", "DRing_0", "Rope_0") or g == "Latch_cable0" or n.startswith("Rim_0")), (0.25, -1, 0.35), up, focus=(268, 0, 40), scale=52)
     render.picture(out("latch_poses"), [(s, c, 1.0) for n, s, c, g, _ in POSES], (0, 0, 1), (0, 1, 0), size=(2700, 760), zoom=2.1)
     # exploded view for assembly: parts stacked along z in build order
-    m0 = K.moving(); hw0 = K.hardware(S, T)
+    m0 = K.moving(sol=S); hw0 = K.hardware(S, T)
     def at(shape, x, y, z0):
         sh = shape.copy(); sh.translate(V(x, y, z0)); return sh
     lo_sp, up_sp = K.spacer(True), K.spacer(False)
