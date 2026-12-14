@@ -56,6 +56,18 @@ ZF = Z0 + (L["cavity"] - L["fork_t"]) / 2                      # underside of th
 ZM = Z0 + L["cavity"] / 2                                      # mid plane: bearing, pawl, plungers, solenoid rod
 TAIL_Y = Q[1] - L["d"]
 TAIL_W = 5.0
+# Pad on the push face of the tail, at the end, where the solenoid's rod lands. The rod meets the pad instead of the
+# tail, so the pad takes up most of the free run the rod would otherwise cross for nothing and more of the stroke is
+# left to turn the pawl: with the JF-0530B's drawn 4.5 mm gap the rod runs out at 18.3 deg of swing and the fork needs
+# 20.5, so the latch does not open all the way. Neither the solenoid nor the body moves: the gap in SOLENOIDS is still
+# measured to the bare tail, and the tail's rest stop is above the pad. On a pawl printed without one, pawl_pad() is
+# the same block to glue on.
+#   t     thickness towards the solenoid, fitted on the bench: measure the gap from the push tip at rest to the tail
+#         with the pawl on its stop and set t = gap - clear (2.5 suits the drawn JF-0530B; an M3 nut is 2.4 mm thick)
+#   clear clearance wanted from the tip at rest, fit how far the fitted clearance may be off
+#   h     height along the tail from its end, r corner round
+#   lip   the glue-on block's foot round the tail's end, rel the relief hole at its inside corner
+PAD = dict(t=2.5, clear=2.0, fit=0.6, h=8.0, r=0.8, lip=2.2, rel=1.2)
 
 # posts: (x, y, kind). "mount" = M3 bolt through lid, post, back plate and rib. "lid" = M3 self-tapping screw in the post.
 POSTS = [(20.5, 12.5, "lid"), (-14.0, 13.2, "lid"), (20.0, -14.0, "mount"),
@@ -89,8 +101,8 @@ SOL_BOX = dict(wall=2.0, window=10.0)
 WIN = dict(x=-13.0, y=-14.5, d=18.0, ch=0.8)
 
 # solenoids: body length, height (y), thickness (z), push tip ahead of the body at rest, stroke, tip diameter, back end
-# behind the body at rest (length, radius; return spring radius and length), gap from the push tip to the pawl at rest
-# (the rod hits the pawl late in its stroke, where the solenoid pulls harder) and how far off that may be, mass
+# behind the body at rest (length, radius; return spring radius and length), gap from the push tip to the BARE pawl tail
+# at rest (what the body is drawn around; the pad on the tail leaves rod_gap() of it) and how far off that may be, mass
 SOLENOIDS = {
     "mini": dict(l=20.5, h=12.0, t=11.0, rod=4.4, stroke=3.0, rod_d=3.0, back_len=5.0, back_r=2.0, spring_r=0.0, spring_len=0.0,
                  gap=0.4, gap_tol=0.2, mass=12.6),                                                                       # ZHO-0420S-05A4.5
@@ -103,6 +115,7 @@ SOLENOIDS = {
     "jf0530": dict(l=30.0, h=15.5, t=13.0, rod=8.2, stroke=10.0, rod_d=6.4, back_len=22.5, back_r=3.0, spring_r=7.6, spring_len=14.0,
                    gap=4.5, gap_tol=2.0, mass=39.0),
 }
+DEFAULT_SOL = "jf0530"            # the one sold in Sri Lanka; the pawl's pad is drawn for it
 
 
 # ------------------------------------------------------------------ helpers
@@ -227,21 +240,43 @@ def fork_half_print(upper=False):
 def bearing():
     return cyl(R_B, ZM - 2, ZM + 2, -B, 0).cut(cyl(1.5, ZM - 3, ZM + 3, -B, 0))
 
-def pawl():
+def pad_t(sol=DEFAULT_SOL):
+    """pad thickness for this solenoid: PAD['t'], but never so thick that less than PAD['clear'] is left between the
+    push tip at rest and the pad. The mini's tip rests 0.4 mm from the tail, so it gets no pad at all.
+    sol=None: no pad, i.e. the pawl as it was printed before the pad existed."""
+    return 0.0 if sol is None else max(0.0, min(PAD["t"], SOLENOIDS[sol]["gap"] - PAD["clear"]))
+
+def pad_rect(sol=DEFAULT_SOL):
+    """the pad seen from above: x of its push face, x of the tail's face, y of the tail's end, y of the pad's top"""
+    return Q[0] - TAIL_W / 2 - pad_t(sol), Q[0] - TAIL_W / 2, TAIL_Y - 4, TAIL_Y - 4 + PAD["h"]
+
+def pawl(sol=DEFAULT_SOL):
     z0, z1 = ZM - L["pawl_t"] / 2, ZM + L["pawl_t"] / 2
     e, c = L["engage"], L["c"]
     t = math.tan(L["draw"] * D2R)
     tip = [pawl_pt(-3.4, 0), pawl_pt(-3.4, c - 3.4 * t), pawl_pt(e - 0.3, c + (e - 0.3) * t), pawl_pt(e, c - 0.3), pawl_pt(e, c - 1.6),
            pawl_pt(2.6, c - 7.5), pawl_pt(3.0, 0)]
-    tail = f_round(f_rect(Q[0] - TAIL_W / 2, Q[0] + TAIL_W / 2, TAIL_Y - 4, Q[1]), 1.0)
-    # hub, tail and the root of the tip blended into one outline; the tip itself (contact faces) stays sharp as drawn
+    tail = [f_round(f_rect(Q[0] - TAIL_W / 2, Q[0] + TAIL_W / 2, TAIL_Y - 4, Q[1]), 1.0)]
+    if pad_t(sol): tail.append(f_round(f_rect(*pad_rect(sol)), PAD["r"]))        # the block the solenoid's rod pushes on
+    # hub, tail, pad and the root of the tip blended into one outline; the tip itself (contact faces) stays sharp as drawn
     root = f_poly(tip).common(f_poly([pawl_pt(-9, -6), pawl_pt(9, -6), pawl_pt(9, 6), pawl_pt(-9, 6)]))
-    s = lift(f_union(blend([f_circ(4.2, *Q), tail, root], 1.0) + [f_poly(tip)]), z0, z1)
+    s = lift(f_union(blend([f_circ(4.2, *Q)] + tail + [root], 1.0) + [f_poly(tip)]), z0, z1)
     s = s.cut(cyl(L["bore"] / 2, z0 - 1, z1 + 1, *Q))
     s = s.cut(cyl(1.0, z0 - 1, z1 + 1, Q[0], TAIL_Y - 2.2))                               # hole for a manual pull string
     a = math.radians(TS["leg_move"])
     s = s.cut(cyl(0.45, z0 - 1, z1 + 1, Q[0] + TS["r_move"] * math.cos(a), Q[1] + TS["r_move"] * math.sin(a)))   # torsion spring leg
     return s.removeSplitter()
+
+def pawl_pad(sol=DEFAULT_SOL):
+    """the pad on its own, to glue onto a pawl printed before the pad existed; new pawls have it already. The foot
+    round the end of the tail holds it square while the glue sets and takes any slide, so the glue line is only
+    pressed, never sheared. Its inside corner is relieved by a hole, so the block seats on the tail's flat faces and
+    not on the round corner between them."""
+    x0, x1, y0, y1 = pad_rect(sol)
+    x2, yl = Q[0] + TAIL_W / 2, y0 - PAD["lip"]
+    z0, z1 = ZM - L["pawl_t"] / 2, ZM + L["pawl_t"] / 2
+    f = f_union([f_round(f_rect(x0, x1, y0, y1), PAD["r"]), f_rect(x0, x2, yl, y0)])          # the pad, and the foot under it
+    return lift(f, z0, z1).cut(cyl(PAD["rel"], z0 - 1, z1 + 1, x1, y0)).removeSplitter()
 
 def fork_plunger_y(theta):
     """centre of the fork plunger's round nose, touching the fork's flat underside (flat at H_FLAT, plunger line x = FP x)"""
@@ -316,10 +351,10 @@ def torsion_torque(phi=0.0):
     wind = TS["free_angle"] - (TS["leg_fix"] - TS["leg_move"]) + phi
     return k * math.radians(wind), k
 
-def moving(theta=0.0, phi=0.0):
+def moving(theta=0.0, phi=0.0, sol=DEFAULT_SOL):
     """fork opened by theta, pawl tipped by phi (both counter-clockwise, deg), with the plungers following"""
     out = dict(fork=rot(fork(), theta), bearing=rot(bearing(), theta), bearing_pin=rot(pin((-B, 0, ZF), (0, 0, 1), L["fork_t"]), theta),
-               pawl=rot(pawl(), phi, Q))
+               pawl=rot(pawl(sol), phi, Q))
     out.update(plungers(theta, phi))
     return out
 
@@ -364,22 +399,33 @@ def rim(pts, w):
     return out
 
 def sol_x0(sol):
-    """left end of the solenoid body (rod points to +x and stops gap mm short of the pawl tail)"""
+    """left end of the solenoid body (rod points to +x and stops gap mm short of the BARE pawl tail; the pad on the
+    tail stands in that gap, so the rod meets it earlier and neither the solenoid nor the body moves for the pad)"""
     k = SOLENOIDS[sol]
     return Q[0] - TAIL_W / 2 - k["gap"] - k["rod"] - k["l"]
 
-def rod_travel(phi):
-    """how far the push tip must move past the tail's rest face to turn the pawl phi deg (it slides on the tilted tail)"""
-    p = math.radians(phi); d = L["d"]
-    return TAIL_W / 2 * (1 - math.cos(p)) + (d - TAIL_W / 2 * math.sin(p)) * math.tan(p)
+def rod_gap(sol=DEFAULT_SOL):
+    """clearance from the push tip at rest to the face it pushes on, mm: the gap to the bare tail less the pad"""
+    return SOLENOIDS[sol]["gap"] - pad_t(sol)
 
-def rod_phi(travel):
-    """pawl angle, deg, after the push tip has moved travel mm past the tail's rest face"""
+def rod_travel(phi, sol=DEFAULT_SOL):
+    """how far the push tip must move past the pad's rest face to turn the pawl phi deg (it slides on the tilted face)"""
+    p = math.radians(phi); d = L["d"]; w = TAIL_W / 2 + pad_t(sol)
+    return w * (1 - math.cos(p)) + (d - w * math.sin(p)) * math.tan(p)
+
+def rod_phi(travel, sol=DEFAULT_SOL):
+    """pawl angle, deg, after the push tip has moved travel mm past the pad's rest face"""
     lo, hi = 0.0, 60.0
     for _ in range(40):
         mid = (lo + hi) / 2
-        lo, hi = (mid, hi) if rod_travel(mid) < travel else (lo, mid)
+        lo, hi = (mid, hi) if rod_travel(mid, sol) < travel else (lo, mid)
     return lo
+
+def rod_contact(phi, sol=DEFAULT_SOL):
+    """how far from the pivot, along the tail, the push tip touches when the pawl stands at phi deg. The pad reaches
+    from d - 4 to d + 4 (PAD['h'] tall, flush with the tail's end), so the touch must stay inside that."""
+    p = math.radians(phi); w = TAIL_W / 2 + pad_t(sol)
+    return (L["d"] - w * math.sin(p)) / math.cos(p)
 
 def mouth(z0, z1):
     g = L["slot"] / 2

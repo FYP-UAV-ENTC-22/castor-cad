@@ -16,7 +16,9 @@ def check(name, ok, info=""):
     print(("  ok    " if ok else "  FAIL  ") + name + (" : " + info if info else ""))
     if not ok: bad.append(name)
 
-fork0, brg0, pawl0 = K.fork(), K.bearing(), K.pawl()
+fork0, brg0, pawl0 = K.fork(), K.bearing(), K.pawl(SOL)
+PAD_T = K.pad_t(SOL)
+glued = K.pawl(None).fuse(K.pawl_pad(SOL)).removeSplitter() if PAD_T else None   # an older print with the pad glued on
 nose0 = fork0.fuse(brg0)
 hw = K.hardware(SOL)
 body, lid = K.body(SOL), K.lid(SOL)
@@ -26,7 +28,7 @@ print(f"latch {SOL}: fork pivot (0,0), bar ({A},0), bearing ({-B},0), pawl pivot
       f"cavity {L['cavity']:.1f}, fork {L['fork_t']:.1f} thick, cheeks {L['cheek']}, pins {K.PIVOT_LEN} / {K.BEARING_PIN_LEN} mm")
 
 print("1 latched: every pair of parts")
-m = K.moving(0, 0)
+m = K.moving(0, 0, SOL)
 parts = dict(m); parts.update(body=body, lid=lid, solenoid=hw["Solenoid"][0], spacers=hw["Spacers"][0], washers=hw["Washers"][0])
 touch = {("fork", "bearing"), ("bearing", "pawl"), ("fork", "fork_plunger"), ("pawl", "pawl_pin"), ("bearing", "bearing_pin"),
          ("pawl", "pawl_spring"), ("pawl", "body"),
@@ -66,14 +68,24 @@ for th in angles:
     need[th] = phi
 print("  pawl angle needed to let the fork pass: " + "  ".join(f"{t}:{v}" for t, v in need.items()))
 check("pawl can always get out of the way", all(v is not None for v in need.values()))
-pmax = max(v for v in need.values() if v is not None)
+pneed = max(v for v in need.values() if v is not None)         # the swing the pawl needs for the fork to pass it
 SK = K.SOLENOIDS[SOL]; GAP_TOL = SK["gap_tol"]                # the push tip may sit this much nearer or further than drawn
-gaps = [round(SK["gap"] - GAP_TOL, 2), SK["gap"], round(SK["gap"] + GAP_TOL, 2)]
-phi_full = K.rod_phi(SK["stroke"] - gaps[0])                   # the rod's whole stroke with the tip too near
-for ph in sorted({pmax, pmax + 2, round(phi_full + 1, 1)}):
-    h = vol(rot(pawl0, ph, Q), fixed.fuse(K.plungers(0, 0)["fork_plunger"]))
+CLEAR = K.rod_gap(SOL)                                        # tip at rest to the face it pushes on, as drawn
+BAND = K.PAD["fit"] if PAD_T else GAP_TOL                     # the pad is cut to the gap measured on the unit in hand
+UNFIT = SK["gap"] + GAP_TOL - PAD_T                           # clearance if that is never done and the tip rests furthest out
+gaps = [round(CLEAR - BAND, 2), CLEAR, round(CLEAR + BAND, 2)]
+phi_full = K.rod_phi(SK["stroke"] - gaps[0], SOL)              # the rod's whole stroke with the tip too near
+fixed_pl = fixed.fuse(K.plungers(0, 0)["fork_plunger"])
+for ph in sorted({pneed, pneed + 2, round(phi_full + 1, 1)}):
+    h = vol(rot(pawl0, ph, Q), fixed_pl)
     check(f"pawl swung to {ph} deg clear of the housing", h < TOL, f"{h:.3f} mm3")
-pmax = max(pmax, phi_full)
+    if glued is not None:
+        hg = vol(rot(glued, ph, Q), fixed_pl)
+        check(f"pawl with the pad glued on, swung to {ph} deg, clear of the housing", hg < TOL, f"{hg:.3f} mm3")
+if glued is not None:
+    check("the glued-on pad seats on the tail's flat faces, biting into neither", vol(K.pawl_pad(SOL), K.pawl(None)) < 1e-6)
+    check("the glued-on pad is one printable piece", len(K.pawl_pad(SOL).Solids) == 1)
+pmax = max(pneed, phi_full)
 check("fork plunger keeps touching the fork up to the stop", all(vol(K.plungers(t, 0)["fork_plunger"], rot(fork0, t - 0.3)) > 0 for t in (0, 20, 40, L["theta_open"])))
 check("pawl clicks in once the fork is pushed past closed", need[-1] == 0.0 and need[-2] == 0.0)
 open_hit = next((t for t in [L["theta_open"] + 0.5 * k for k in range(1, 30)] if vol(rot(nose0, t), fixed) > TOL), None)
@@ -167,15 +179,28 @@ def rod(F, mu):
 print("   load N   on pawl N   rod N (bearing)   rod N if a plain pin, friction 0.10 / 0.30")
 for F in (0, 5, 12, 25, 45):
     print(f"  {F:6d}  {rod(F, 0)[0]:9.1f}   {rod(F, 0.01)[1]:9.2f}          {rod(F, 0.10)[1]:5.2f} / {rod(F, 0.30)[1]:5.2f}")
-gst = K.rod_travel(math.degrees(L["engage"] / L["c"]))            # tail travel that takes the pawl off the bearing
-print(f"  push tip {SK['gap']} mm from the pawl at rest, stroke {SK['stroke']}: it hits the pawl with {SK['stroke'] - SK['gap']:.1f} mm "
-      f"of stroke left and needs {gst:.2f} mm to trip it. Tip {GAP_TOL} mm off either way: gap {gaps[0]} to {gaps[-1]} mm")
-check(f"solenoid stroke is enough, even with the tip {GAP_TOL} mm too far", gst + gaps[-1] + 0.2 < SK["stroke"],
-      f"needs {gst + gaps[-1]:.2f} mm of {SK['stroke']}")
-check(f"push tip clear of the pawl at rest, even {GAP_TOL} mm too near", SK["gap"] - GAP_TOL >= 0.2, f"{SK['gap'] - GAP_TOL:.1f} mm")
-t_rod = (L["d"] - K.TAIL_W / 2 * math.sin(math.radians(phi_full))) / math.cos(math.radians(phi_full))
-check("at the full stroke the push tip still lands on the pawl's tail", t_rod < L["d"] + 4 - 1.0,
-      f"{t_rod:.1f} mm down the tail of {L['d'] + 4 - 1.0:.0f}, pawl at {phi_full:.1f} deg")
+gst = K.rod_travel(math.degrees(L["engage"] / L["c"]), SOL)       # travel that takes the pawl off the bearing
+gclr = K.rod_travel(pneed, SOL)                                   # travel that swings it clear of the fork as well
+what = f"the pad on the tail, {PAD_T} mm thick" if PAD_T else "the bare tail"
+print(f"  push tip {CLEAR:.1f} mm from {what} at rest, stroke {SK['stroke']}: it meets it with {SK['stroke'] - CLEAR:.1f} mm of stroke "
+      f"left, needs {gst:.2f} mm to trip the pawl and {gclr:.2f} mm to swing it the {pneed} deg that lets the fork past")
+print(f"  cut to fit within {BAND} mm: clearance {gaps[0]} to {gaps[-1]} mm, so the rod swings the pawl "
+      f"{K.rod_phi(SK['stroke'] - gaps[-1], SOL):.1f} to {phi_full:.1f} deg"
+      + (f"; with the pad left as drawn and the tip {GAP_TOL} mm further out: clearance {UNFIT:.1f} mm, pawl "
+         f"{K.rod_phi(SK['stroke'] - UNFIT, SOL):.1f} deg" if PAD_T else ""))
+check(f"solenoid stroke is enough to trip the pawl, even with the tip {GAP_TOL} mm further out than drawn",
+      gst + UNFIT + 0.2 < SK["stroke"], f"needs {gst + UNFIT:.2f} mm of {SK['stroke']}")
+if PAD_T:
+    check(f"the rod swings the pawl the {pneed} deg the fork needs, with the pad cut to fit within {BAND} mm",
+          gclr + gaps[-1] + 0.2 < SK["stroke"], f"needs {gclr + gaps[-1]:.2f} mm of {SK['stroke']}")
+else:
+    print(f"  no pad for this solenoid: the rod only trips the pawl, at most {phi_full:.1f} deg of the {pneed} the fork needs, "
+          f"so the fork spring has to push the bearing past it (the no-load rows below)")
+check(f"push tip clear of the pawl at rest, even {BAND} mm too near", CLEAR - BAND >= 0.2, f"{CLEAR - BAND:.1f} mm")
+t_rod = K.rod_contact(phi_full, SOL)
+lo_pad, hi_pad = (L["d"] - 4 + 1.0, L["d"] + 4 - 1.0) if PAD_T else (0.0, L["d"] + 4 - 1.0)
+check(f"at the full stroke the push tip still lands on {'the pad' if PAD_T else 'the tail'}, a millimetre inside its ends",
+      lo_pad < t_rod < hi_pad, f"{t_rod:.1f} mm down the tail, {lo_pad:.0f} to {hi_pad:.0f} allowed, pawl at {phi_full:.1f} deg")
 # no load (slack cable): while the bearing rolls past the pawl, the pawl plunger pushes back; the fork plunger must win
 def no_load(phi_rod):
     worst = 99.0; rows = []
@@ -203,11 +228,13 @@ def no_load(phi_rod):
         worst = min(worst, net); rows.append(f"{th}:{net:.1f}")
     return worst, rows
 worst_all = 99.0
-for gp in gaps:
-    phi_rod = K.rod_phi(SK["stroke"] - gp)
+for gp in sorted(set(gaps + [round(UNFIT, 2)])):
+    phi_rod = K.rod_phi(SK["stroke"] - gp, SOL)
     worst, rows = no_load(phi_rod)
     worst_all = min(worst_all, worst)
-    print(f"  no-load release, tip gap {gp} mm: the rod holds the pawl at {phi_rod:.1f} deg during the pulse; fork torque left, N mm:")
+    print(f"  no-load release, clearance {gp} mm: the rod holds the pawl at {phi_rod:.1f} deg during the pulse; fork torque left, N mm:")
     print("    " + "  ".join(rows))
-check("no-load release: the fork always keeps opening", worst_all > 1.0, f"smallest margin {worst_all:.1f} N mm")
+check("no-load release: the fork always keeps opening", worst_all > 1.0,
+      "the rod holds the pawl clear the whole way, the fork spring never has to shove the bearing past it"
+      if worst_all > 98 else f"smallest margin {worst_all:.1f} N mm")
 print("RESULT: " + ("all checks pass" if not bad else "FAILED: " + ", ".join(bad)))
