@@ -1,17 +1,22 @@
 # CASTOR payload rig v0.2: laser-cut slot-together wheel + printed latches (latch.py). FreeCAD 1.0 generator.
-#   freecadcmd payload_rig.py     geometry, clash check, mass report, physics.yaml, meshes/, STEP, print/*.stl, laser/*.dxf
+#   freecadcmd payload_rig.py     geometry, clash check, mass report, physics.yaml, meshes/, STEP, print/*.stl, laser/<material>/*.dxf
 #   freecad payload_rig.py        the same plus colours and .FCStd; RIG_SHOTS=1 also writes screenshots
 # Units mm. z = 0 is the underside of the bottom deck. x points at rib 0. Ribs every 45 deg.
 import json, math, os, sys
 HERE = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
-sys.path.insert(0, HERE)
+ROOT = os.path.dirname(HERE)                      # the repository root, where lib/ lives
+sys.path[:0] = [HERE, ROOT]
 import importlib
 import FreeCAD as App
 import Part, MeshPart
 from FreeCAD import Vector as V
 import latch as K
 importlib.reload(K)
-from latch import box, cyl, prism, round_prism
+from lib.shapes import box, cyl, prism, round_prism
+from lib.export import LAYERS, dim_ents, dim_h, dxf_edges, flat_wires, print_stl, txt, visual_stl, write_dxf
+from lib.doc import fit_window, new_doc, write_view_data
+from lib.mass import body_inertia, combine, mass_cg, si
+from lib.nest import nest
 
 OUT = os.environ.get("RIG_OUT", HERE)
 P = dict(
@@ -393,9 +398,6 @@ cl = [c for c in cl if not (c[0].startswith("Seat_") and c[1].startswith("Dome_"
 print("clash check:", "no overlaps" if not cl else cl, flush=True)
 
 # ------------------------------------------------------------------ mass report
-def mass_cg(s, mat):
-    if mat < 0.1: return s.Volume * mat, (s.CenterOfGravity if hasattr(s, "CenterOfGravity") else s.CenterOfMass)
-    return mat, s.BoundBox.Center
 rows = [(n, g, *mass_cg(s, m)) for n, s, _, g, m in PARTS] + [("Wiring", "Electronics", WIRING, V(0, 0, Z0))]
 groups = {}
 for n, g, m, c in rows: groups[g] = groups.get(g, 0) + m
@@ -422,45 +424,7 @@ open(os.path.join(OUT, "mass_report.txt"), "w").write(report + "\n")
 # Each body's mass, centre of mass and inertia about that centre, in SI units, in the rig frame (z = 0 under the bottom
 # deck, x towards rib 0), and the cable anchor of every latch rib. Density parts use FreeCAD's inertia per solid; bought
 # parts given in grams are taken as uniform over their solid. Estimated, like the mass report: replace with weighed
-# numbers when the rig exists.
-def body_inertia(shape, mat):
-    """(mass g, centre of mass mm, inertia about it g mm2 as 3x3) of one part."""
-    sols = [x for x in shape.Solids if x.Volume > 1e-9]
-    vol = sum(x.Volume for x in sols)
-    if not sols:
-        return mat if mat >= 0.1 else 0.0, shape.BoundBox.Center, [[0.0] * 3 for _ in range(3)]
-    rho = mat if mat < 0.1 else mat / vol
-    c = sum((x.CenterOfMass * x.Volume for x in sols), V()) * (1 / vol)
-    out = [[0.0] * 3 for _ in range(3)]
-    for x in sols:
-        M, mi, d = x.MatrixOfInertia, rho * x.Volume, x.CenterOfMass - c
-        own = ((M.A11, M.A12, M.A13), (M.A21, M.A22, M.A23), (M.A31, M.A32, M.A33))
-        dv, dd = (d.x, d.y, d.z), d.x ** 2 + d.y ** 2 + d.z ** 2
-        for a in range(3):
-            for b in range(3):
-                out[a][b] += rho * own[a][b] + mi * ((dd if a == b else 0.0) - dv[a] * dv[b])
-    return rho * vol, c, out
-
-
-def combine(items):
-    """(mass, centre, inertia about the centre) of point-free bodies [(m, c, I)], parallel-axis theorem."""
-    M = sum(m for m, _, _ in items)
-    c = sum((cc * m for m, cc, _ in items), V()) * (1 / M)
-    out = [[0.0] * 3 for _ in range(3)]
-    for m, cc, inn in items:
-        d = cc - c
-        dv, dd = (d.x, d.y, d.z), d.x ** 2 + d.y ** 2 + d.z ** 2
-        for a in range(3):
-            for b in range(3):
-                out[a][b] += inn[a][b] + m * ((dd if a == b else 0.0) - dv[a] * dv[b])
-    return M, c, out
-
-
-def si(m, c, inn):
-    return {"mass_kg": round(m * 1e-3, 5), "center_of_mass_m": [round(v * 1e-3, 5) for v in (c.x, c.y, c.z)],
-            "inertia_kg_m2": [[round(v * 1e-9, 8) for v in row] for row in inn]}
-
-
+# numbers when the rig exists. The arithmetic is in lib/mass.py.
 per_part = {n: (g, body_inertia(sh, m)) for n, sh, _, g, m in PARTS}
 wiring = (WIRING, V(0, 0, Z0), [[0.0] * 3 for _ in range(3)])
 rig_items = [b for g, b in per_part.values() if g not in ("Payload", "Cables")] + [wiring]
@@ -470,7 +434,7 @@ anchors = [[round(v * 1e-3, 5) for v in (r_bar * math.cos(math.radians(ANG[i] + 
                                         r_bar * math.sin(math.radians(ANG[i] + off)), P["anchor_z"])]
            for i in P["latch_points"]]
 physics = {
-    "source": "castor-cad/payload_rig.py",
+    "source": "castor-cad/payload_rig/payload_rig.py",
     "estimated": True,
     "assumptions": lines[0].split("(", 1)[1].rstrip(")"),
     "solenoid": S,
@@ -487,7 +451,7 @@ if payload_items:
                                              "max": [round(v * 1e-3, 5) for v in (pbb.XMax, pbb.YMax, pbb.ZMax)]}
     physics["bodies"]["rig_with_payload"] = si(*combine(rig_items + payload_items))
 with open(os.path.join(OUT, "physics.yaml"), "w") as fh:
-    fh.write("# Written by castor-cad/payload_rig.py: estimated, not weighed. SI units, rig frame (z = 0 under the bottom\n"
+    fh.write("# Written by castor-cad/payload_rig/payload_rig.py: estimated, not weighed. SI units, rig frame (z = 0 under the bottom\n"
              "# deck, x towards rib 0). Copy into castor-main setups/<name>/rig/ for the setup with these latch points.\n")
     json.dump(physics, fh, indent=2)   # JSON is YAML: no PyYAML needed in FreeCAD's Python
     fh.write("\n")
@@ -502,7 +466,6 @@ MESH_DEFLECTION = (0.5, 0.35)
 MESH_DEFLECTION_SMALL = (2.0, 0.8)   # the steel: screws, pins and springs, small and many; finer they are megabytes
 def write_meshes():
     d = os.path.join(OUT, "meshes"); os.makedirs(d, exist_ok=True)
-    to_m = App.Matrix(); to_m.scale(1e-3, 1e-3, 1e-3)
     groups = {}
     for n, sh, col, g, _ in PARTS:
         if g == "Cables": continue
@@ -512,14 +475,12 @@ def write_meshes():
         count[body] = count.get(body, 0) + 1
         name = f"{body}_{count[body]}.stl"
         lin, ang = MESH_DEFLECTION_SMALL if col == tuple(round(c, 3) for c in C["steel"]) else MESH_DEFLECTION
-        mesh = MeshPart.meshFromShape(Shape=Part.makeCompound(shapes), LinearDeflection=lin, AngularDeflection=ang)
-        mesh.transform(to_m)
-        mesh.write(os.path.join(d, name))
-        items.append({"file": name, "body": body, "colour": list(col), "triangles": mesh.CountFacets})
+        tris = visual_stl(os.path.join(d, name), shapes, lin, ang)
+        items.append({"file": name, "body": body, "colour": list(col), "triangles": tris})
     with open(os.path.join(d, "meshes.yaml"), "w") as fh:
-        fh.write("# Written by castor-cad/payload_rig.py: what the rig looks like (visual only). Binary STL, metres, rig\n"
+        fh.write("# Written by castor-cad/payload_rig/payload_rig.py: what the rig looks like (visual only). Binary STL, metres, rig\n"
                  "# frame (z = 0 under the bottom deck, x towards rib 0); `body` says which body of physics.yaml it moves with.\n")
-        json.dump({"source": "castor-cad/payload_rig.py", "latch_points": list(P["latch_points"]), "meshes": items}, fh,
+        json.dump({"source": "castor-cad/payload_rig/payload_rig.py", "latch_points": list(P["latch_points"]), "meshes": items}, fh,
                   indent=2)
         fh.write("\n")
     print(f"meshes/: {len(items)} STL, {sum(i['triangles'] for i in items)} triangles", flush=True)
@@ -528,43 +489,8 @@ write_meshes()
 # ------------------------------------------------------------------ print/*.stl and laser/*.dxf
 def stl(name, shape):
     d = os.path.join(OUT, "print"); os.makedirs(d, exist_ok=True)
-    s = shape.copy(); b = s.BoundBox; s.translate(V(-b.Center.x, -b.Center.y, -b.ZMin))
-    MeshPart.meshFromShape(Shape=s, LinearDeflection=0.03, AngularDeflection=0.15).write(os.path.join(d, name + ".stl"))
+    b = print_stl(os.path.join(d, name + ".stl"), shape)
     print(f"  print/{name}.stl  {b.XLength:.0f} x {b.YLength:.0f} x {b.ZLength:.1f} mm", flush=True)
-
-def flat_wires(s):
-    """outline of a flat part lying in x-y: the wires of its largest bottom face"""
-    f = max((f for f in s.Faces if abs(abs(f.normalAt(0, 0).z) - 1) < 1e-6), key=lambda f: f.Area)
-    return f.Wires
-
-def dxf_edges(wires, dx=0.0, dy=0.0):
-    out = []
-    for w in wires:
-        for e in w.Edges:
-            c = e.Curve
-            if isinstance(c, Part.Circle):
-                cx, cy = c.Center.x + dx, c.Center.y + dy
-                if len(e.Vertexes) < 2: out.append(("CIRCLE", cx, cy, c.Radius)); continue
-                p, m, q = e.valueAt(e.FirstParameter), e.valueAt((e.FirstParameter + e.LastParameter) / 2), e.valueAt(e.LastParameter)
-                an = [math.degrees(math.atan2(v.y + dy - cy, v.x + dx - cx)) % 360 for v in (p, m, q)]
-                ccw = (an[1] - an[0]) % 360 < (an[2] - an[0]) % 360
-                out.append(("ARC", cx, cy, c.Radius, *((an[0], an[2]) if ccw else (an[2], an[0]))))
-            elif isinstance(c, (Part.Line, Part.LineSegment)):
-                a, b = e.Vertexes[0].Point, e.Vertexes[-1].Point
-                out.append(("LINE", a.x + dx, a.y + dy, b.x + dx, b.y + dy))
-            else:
-                pts = e.discretize(24)
-                out += [("LINE", a.x + dx, a.y + dy, b.x + dx, b.y + dy) for a, b in zip(pts, pts[1:])]
-    return out
-
-def write_dxf(path, ents):
-    o = ["0", "SECTION", "2", "HEADER", "9", "$ACADVER", "1", "AC1009", "9", "$INSUNITS", "70", "4", "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES"]
-    for e in ents:
-        k, v = e[0], [f"{x:.4f}" for x in e[1:]]
-        o += ["0", k, "8", "CUT"]
-        if k == "LINE": o += ["10", v[0], "20", v[1], "30", "0", "11", v[2], "21", v[3], "31", "0"]
-        else: o += ["10", v[0], "20", v[1], "30", "0", "40", v[2]] + (["50", v[3], "51", v[4]] if k == "ARC" else [])
-    open(path, "w").write("\n".join(o + ["0", "ENDSEC", "0", "EOF"]) + "\n")
 
 def lay_xz(s):
     s = s.copy(); s.rotate(V(0, 0, 0), V(1, 0, 0), -90); return s
@@ -595,143 +521,70 @@ s = seat(); s.rotate(V(0, 0, 0), V(1, 0, 0), 180); stl("payload_seat", s)
 s = dome(); stl("payload_dome_tpu", s)
 # only for pawls printed before the pad was part of them: glue one on each, the foot round the end of the tail
 if K.pad_t(S): stl("latch_pawl_pad", K.pawl_pad(S))
-flat = dict(deck_bottom=(bd, 1), deck_top=(td, 1), rib=(lay_xz(rb), 8), rim_arc=(rotz(arc, 67.5), 4), splice=(rotz(sp, 112.5), 8), bulkhead=(lay_xz(bk), 1),
-            adapter_lower=(adapter(0), 1), adapter_upper=(adapter(1), 1), **{f"latch_lid_{S}": (K.lid(S), 4)}, test_stand=(stand(), 1))
+# the cut parts, one folder per material, so a cutter is sent a whole folder and nothing else:
+#   laser/plywood  the whole fly rig, 3 mm plywood
+#   laser/acrylic  the latch lids only, 3 mm clear acrylic, so the mechanism can be watched working
+#   laser/bench    the bench stand, kept for the record only: the fly rig replaced the bench rigs (2026-12-14)
+PLY = dict(deck_bottom=(bd, 1), deck_top=(td, 1), rib=(lay_xz(rb), 8), rim_arc=(rotz(arc, 67.5), 4), splice=(rotz(sp, 112.5), 8), bulkhead=(lay_xz(bk), 1),
+           adapter_lower=(adapter(0), 1), adapter_upper=(adapter(1), 1))
+ACR = {f"latch_lid_{S}": (K.lid(S), 4)}
+BENCH = dict(test_stand=(stand(), 1))
+flat = {**PLY, **ACR, **BENCH}
+FOLDER = {**{n: "plywood" for n in PLY}, **{n: "acrylic" for n in ACR}, **{n: "bench" for n in BENCH}}
 d = os.path.join(OUT, "laser"); os.makedirs(d, exist_ok=True)
 for old in [f for f in os.listdir(d) if f.endswith(".dxf")]: os.remove(os.path.join(d, old))      # no stale files from older layouts
+for sub in sorted(set(FOLDER.values())):
+    p = os.path.join(d, sub); os.makedirs(p, exist_ok=True)
+    for old in [f for f in os.listdir(p) if f.endswith(".dxf")]: os.remove(os.path.join(p, old))
 W = {}
 for n, (s, q) in flat.items():
     w = flat_wires(s); bb = Part.makeCompound(w).BoundBox; W[n] = (w, bb, q)
-    write_dxf(os.path.join(d, f"{n}_x{q}.dxf"), dxf_edges(w, -bb.XMin, -bb.YMin))
-    print(f"  laser/{n}_x{q}.dxf  {bb.XLength:.0f} x {bb.YLength:.0f} mm, qty {q}", flush=True)
+    write_dxf(os.path.join(d, FOLDER[n], f"{n}_x{q}.dxf"), dxf_edges(w, -bb.XMin, -bb.YMin),
+              dim_ents(n, 0, 0, bb.XLength, bb.YLength, dim_h(bb.XLength, bb.YLength)))
+    print(f"  laser/{FOLDER[n]}/{n}_x{q}.dxf  {bb.XLength:.0f} x {bb.YLength:.0f} mm, qty {q}", flush=True)
 
-# whole sheets for several sheet or laser bed sizes: shelf packing, a part is turned 90 deg when that fits better,
-# the four rim arcs nest into each other as one block
-GAP = 4.0
-def turned(wires):
-    out = []
-    for w in wires:
-        w = w.copy(); w.rotate(V(0, 0, 0), V(0, 0, 1), 90); out.append(w)
-    return out
+# whole sheets for several sheet or laser bed sizes: shelf packing (lib/nest.py), a part is turned 90 deg when that
+# fits better, the four rim arcs nest into each other as one block
 def arc_block(n=4):
     w, bb, _ = W["rim_arc"]; pitch = P["rim_r1"] - P["rim_r0"] + 12.0; out = []
     for i in range(n):
         for wi in w:
             wi = wi.copy(); wi.translate(V(0, i * pitch, 0)); out.append(wi)
     return out
-def nest(names, sheet):
-    """part names (repeated for copies) -> one list of DXF entities per sheet"""
-    items = []
+def nest_items(names):
+    """part names (repeated for copies) -> what lib.nest.nest wants: (name, wires, bounding box)"""
+    out = []
     for n in names:
         w = arc_block() if n == "rim_arc_block" else W[n][0]
-        items.append((n, w, Part.makeCompound(w).BoundBox))
-    items.sort(key=lambda it: -it[2].XLength * it[2].YLength)
-    sheets = []                                        # dict(shelves=[[y, height, next x]], top, ents)
-    def opts(w, b):
-        t = turned(w); return [(w, b), (t, Part.makeCompound(t).BoundBox)]
-    for n, w, bb in items:
-        o = opts(w, bb); placed = False
-        for sh in sheets:
-            for ww, b in o:                            # an existing shelf
-                for shelf in sh["shelves"]:
-                    if shelf[2] + b.XLength + GAP <= sheet[0] and b.YLength <= shelf[1] + 0.01:
-                        sh["ents"] += dxf_edges(ww, shelf[2] - b.XMin, shelf[0] - b.YMin); shelf[2] += b.XLength + GAP; placed = True; break
-                if placed: break
-            if placed: break
-            fit = [(b.YLength, k) for k, (ww, b) in enumerate(o) if sh["top"] + b.YLength + GAP <= sheet[1] and b.XLength + 2 * GAP <= sheet[0]]
-            if fit:                                    # a new shelf on this sheet, in the lower orientation
-                ww, b = o[min(fit)[1]]; y = sh["top"]
-                sh["shelves"].append([y, b.YLength, 2 * GAP + b.XLength]); sh["top"] = y + b.YLength + GAP
-                sh["ents"] += dxf_edges(ww, GAP - b.XMin, y - b.YMin); placed = True; break
-        if not placed:                                 # a new sheet
-            fit = [(b.YLength, k) for k, (ww, b) in enumerate(o) if b.YLength + 2 * GAP <= sheet[1] and b.XLength + 2 * GAP <= sheet[0]]
-            if not fit: raise RuntimeError(f"{n} does not fit on {sheet[0]} x {sheet[1]}")
-            ww, b = o[min(fit)[1]]
-            sheets.append(dict(shelves=[[GAP, b.YLength, 2 * GAP + b.XLength]], top=2 * GAP + b.YLength, ents=dxf_edges(ww, GAP - b.XMin, GAP - b.YMin)))
-    return [sh["ents"] for sh in sheets]
-ply = ["deck_bottom", "deck_top", "bulkhead", "adapter_lower", "adapter_upper", "rim_arc_block"] + ["rib"] * 8 + ["splice"] * 8 + [f"latch_lid_{S}"] * 4
-for sw, shh in ((600, 400), (900, 600), (1220, 610), (1300, 900)):
-    out = nest(ply, (sw, shh))
-    for i, e in enumerate(out, 1): write_dxf(os.path.join(d, f"ply3mm_{sw}x{shh}_{i}of{len(out)}.dxf"), e)
-    print(f"  laser/ply3mm_{sw}x{shh}_*.dxf: {len(out)} sheet(s)", flush=True)
-for sw, shh in ((305, 305), (600, 400)):
-    out = nest(["test_stand"] + [f"latch_lid_{S}"] * 2, (sw, shh))
-    for i, e in enumerate(out, 1): write_dxf(os.path.join(d, f"bench_acrylic_{sw}x{shh}_{i}of{len(out)}.dxf"), e)
-    print(f"  laser/bench_acrylic_{sw}x{shh}_*.dxf: {len(out)} sheet(s), test stand and two clear lids", flush=True)
+        out.append((n, w, Part.makeCompound(w).BoundBox))
+    return out
+
+def pick_mark(marks):
+    """the part on this sheet to measure: the biggest one that is a plain outline (the rim arc block is four
+    crescents nested inside one another, so its bounding box would mislead)"""
+    ok = [m for m in marks if m[0] != "rim_arc_block"] or marks
+    return max(ok, key=lambda m: (m[3] - m[1]) * (m[4] - m[2]))
+
+def write_sheets(sub, stem, names, sizes, what):
+    for sw, shh in sizes:
+        out = nest(nest_items(names), (sw, shh))
+        for i, (e, marks) in enumerate(out, 1):
+            n, x0, y0, x1, y1 = pick_mark(marks)
+            write_dxf(os.path.join(d, sub, f"{stem}_{sw}x{shh}_{i}of{len(out)}.dxf"), e,
+                      dim_ents(n, x0, y0, x1, y1, dim_h(x1 - x0, y1 - y0)))
+        print(f"  laser/{sub}/{stem}_{sw}x{shh}_*.dxf: {len(out)} sheet(s), {what}", flush=True)
+
+ply = ["deck_bottom", "deck_top", "bulkhead", "adapter_lower", "adapter_upper", "rim_arc_block"] + ["rib"] * 8 + ["splice"] * 8
+write_sheets("plywood", "ply3mm", ply, ((600, 400), (900, 600), (1220, 610), (1300, 900)), "the whole fly rig")
+write_sheets("acrylic", "acr3mm", [f"latch_lid_{S}"] * 4, ((300, 200), (600, 400)), "the four clear latch lids")
+write_sheets("bench", "bench3mm", ["test_stand"], ((305, 305), (600, 400)), "the bench stand, not needed for the fly rig")
 
 # ------------------------------------------------------------------ documents
 def transparency(name, group):
     return 60 if group == "Payload" else 65 if name.startswith("Lid") else 0
 
-def new_doc(name, parts):
-    doc = App.newDocument(name); grp = {}
-    for n, s, col, g, _ in parts:
-        if g not in grp: grp[g] = doc.addObject("App::DocumentObjectGroup", g)
-        o = doc.addObject("Part::Feature", n); o.Shape = s; grp[g].addObject(o)
-        if App.GuiUp:
-            o.ViewObject.ShapeColor = col
-            o.ViewObject.Transparency = transparency(n, g)
-    doc.recompute(); return doc
-
-def write_view_data(path, parts):
-    """`freecadcmd` has no GUI, so FreeCAD saves the shapes and no view data at all: opened in the FreeCAD window the
-    file is grey and every part is hidden. Put the view data into the saved file by hand. An .FCStd is a zip; the
-    window reads `GuiDocument.xml` from it, with one entry per object, and each object's colour in its own little
-    binary file (App::PropertyMaterialList version 3: the count, then one material of 72 bytes). Everything but the
-    diffuse colour and the transparency is FreeCAD 1.0's default material, copied from a file it saved itself; get
-    the layout wrong and FreeCAD drops the whole lot, colours and visibility with it."""
-    import struct, zipfile
-    DEFAULT_UUID = b"7f9fd73b-50c9-41d8-b7b2-575a030c1eeb"
-    def material(col, transp):
-        r, g, b = (max(0, min(255, int(round(v * 255)))) for v in col)
-        return (struct.pack("<I", 1)
-                + bytes((0xFF, 0x55, 0x55, 0x55))        # ambient, as [alpha, blue, green, red]
-                + bytes((0x00, b, g, r))                 # diffuse: the part's colour
-                + bytes((0xFF, 0x88, 0x88, 0x88))        # specular
-                + bytes((0xFF, 0x00, 0x00, 0x00))        # emissive
-                + struct.pack("<ffII", 0.9, transp / 100.0, 0, 0)
-                + struct.pack("<I", len(DEFAULT_UUID)) + DEFAULT_UUID)
-    mats, views = {}, []
-    for n, _, col, g, _ in parts:
-        t = transparency(n, g); f = f"ShapeAppearance{len(mats) or ''}"; mats[f] = material(col, t)
-        views.append(f"""        <ViewProvider name="{n}" expanded="0">
-            <Properties Count="3" TransientCount="0">
-                <Property name="ShapeAppearance" type="App::PropertyMaterialList" status="1">
-                    <MaterialList file="{f}" version="3"/>
-                </Property>
-                <Property name="Transparency" type="App::PropertyPercent" status="1">
-                    <Integer value="{t}"/>
-                </Property>
-                <Property name="Visibility" type="App::PropertyBool" status="1">
-                    <Bool value="true"/>
-                </Property>
-            </Properties>
-        </ViewProvider>""")
-    for g in dict.fromkeys(p[3] for p in parts):                      # the groups: visible, nothing to colour
-        views.append(f"""        <ViewProvider name="{g}" expanded="0">
-            <Properties Count="1" TransientCount="0">
-                <Property name="Visibility" type="App::PropertyBool" status="1">
-                    <Bool value="true"/>
-                </Property>
-            </Properties>
-        </ViewProvider>""")
-    # FreeCAD's reader wants all three blocks: it reads Expand because the HasExpansion attribute is there, and
-    # Camera whether or not there is one. Leave either out and it gives up on the file, silently but for one line.
-    cam = ("OrthographicCamera {&#10;  viewportMapping ADJUST_CAMERA&#10;  position 0 0 1&#10;  orientation 0 0 1  0&#10;"
-           "  nearDistance 0.999&#10;  farDistance 10.01&#10;  aspectRatio 1&#10;  focalDistance 5&#10;  height 400&#10;&#10;}&#10;")
-    xml = ("<?xml version='1.0' encoding='utf-8'?>\n<!-- Written by castor-cad/payload_rig.py: FreeCAD run without a"
-           " window saves no view data -->\n<Document SchemaVersion=\"1\" HasExpansion=\"1\">\n    <Expand />\n"
-           f"    <ViewProviderData Count=\"{len(views)}\">\n" + "\n".join(views) +
-           f"\n    </ViewProviderData>\n    <Camera settings=\"{cam}\"/>\n</Document>\n")
-    old = zipfile.ZipFile(path)
-    keep = [(i, old.read(i.filename)) for i in old.infolist() if i.filename not in mats and i.filename != "GuiDocument.xml"]
-    old.close()
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-        for i, data in keep: z.writestr(i, data)
-        z.writestr("GuiDocument.xml", xml)
-        for f, data in mats.items(): z.writestr(f, data)
 import Import
-doc = new_doc("CASTOR_payload_rig", PARTS)
+doc = new_doc("CASTOR_payload_rig", PARTS, transparency)
 Import.export([o for o in doc.Objects if o.TypeId == "Part::Feature"], os.path.join(OUT, "CASTOR_payload_rig.step"))
 
 def pose(tag, theta, phi, rod, bar_y, dx):
@@ -750,18 +603,15 @@ PHI_ROD = K.rod_phi(K.SOLENOIDS[S]["stroke"] - K.rod_gap(S), S)
 POSE_DX = 110.0                                                # side by side, clear of each other (the latch is 103 mm long)
 POSES = (pose("1_latched", 0, 0, 0, 0.2, 0) + pose("2_tripped", 0, PHI_ROD, K.SOLENOIDS[S]["stroke"], 0.2, POSE_DX)
          + pose("3_open", K.L["theta_open"], 0, 0, 19.0, 2 * POSE_DX))
-ldoc = new_doc("CASTOR_latch", POSES)
+ldoc = new_doc("CASTOR_latch", POSES, transparency)
 rig_f, latch_f = os.path.join(OUT, "CASTOR_payload_rig.FCStd"), os.path.join(OUT, "CASTOR_latch.FCStd")
 ldoc.saveAs(latch_f); doc.saveAs(rig_f)
+SRC = "castor-cad/payload_rig/payload_rig.py"
 if not App.GuiUp:                                              # the window sets these itself; freecadcmd cannot
-    write_view_data(latch_f, POSES); write_view_data(rig_f, PARTS)
-if App.GuiUp:
-    import FreeCADGui as Gui
-    for dn, view in (("CASTOR_latch", "viewTop"), ("CASTOR_payload_rig", "viewIsometric")):
-        App.setActiveDocument(dn); Gui.ActiveDocument = Gui.getDocument(dn)
-        getattr(Gui.ActiveDocument.ActiveView, view)(); Gui.SendMsgToActiveView("ViewFit")
+    write_view_data(latch_f, POSES, transparency, SRC); write_view_data(rig_f, PARTS, transparency, SRC)
+fit_window((("CASTOR_latch", "viewTop"), ("CASTOR_payload_rig", "viewIsometric")))
 if os.environ.get("RIG_SHOTS"):
-    import render; importlib.reload(render)
+    from lib import render; importlib.reload(render)
     def it(keep=lambda n, g: True):
         return [(s, c, 0.35 if n.startswith("Lid") else (0.3 if g == "Payload" else 1.0)) for n, s, c, g, _ in PARTS if keep(n, g) and s.Volume > 0]
     def out(n): return os.path.join(OUT, n + ".png")

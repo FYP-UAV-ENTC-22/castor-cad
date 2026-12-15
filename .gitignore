@@ -3,9 +3,14 @@ __pycache__/
 *.FCStd1
 mass_report.txt
 
-# third-party solenoid models (private copy in castor-dev-docs) and local zips for the print shop
+# third-party reference models (solenoid, S500 frame, battery holder; private copy in castor-dev-docs)
+# and local zips for the print shop
 grabcad/
-print/*.zip
+**/print/*.zip
+**/laser/*.zip
+# hand-sorted copies for the print shop; the generator writes print/*.stl
+**/print/ABS/
+**/print/TPU/
 
 # their home is castor-main setups/<name>/rig/ (physics.yaml, meshes/)
 physics.yaml

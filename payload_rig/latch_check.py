@@ -3,9 +3,11 @@
 # Prints every number it judges by. Friction values: steel on ABS 0.06-0.12 measured in the literature; 0.3 used as worst case.
 import functools, math, os, sys
 print = functools.partial(print, flush=True)
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd())
+HERE = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
+sys.path[:0] = [HERE, os.path.dirname(HERE)]                       # this folder, then the repository root for lib/
 import latch as K
-from latch import L, A, B, Q, rot
+from latch import L, A, B, Q
+from lib.shapes import rot
 from FreeCAD import Vector as V
 
 SOL = os.environ.get("SOL", "jf0530")

@@ -12,9 +12,12 @@
 #
 # Frame: x-y is the plane of the mechanism, +y = out of the mouth = load direction, z = thickness.
 # z = 0 is the outer face of the back plate (the face bolted to a rib). Units mm. Drawn latched.
-import math
+import math, os, sys
 import Part
 from FreeCAD import Vector as V
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))) if "__file__" in globals()
+                else os.path.dirname(os.getcwd()))                 # the repository root, for lib/
+from lib.shapes import box, cyl, prism, rot, round_prism           # the solid primitives, shared with every assembly
 
 L = dict(
     bar_d=3.0,              # ring wire / striker pin
@@ -119,28 +122,6 @@ DEFAULT_SOL = "jf0530"            # the one sold in Sri Lanka; the pawl's pad is
 
 
 # ------------------------------------------------------------------ helpers
-def box(x0, x1, y0, y1, z0, z1):
-    return Part.makeBox(x1 - x0, y1 - y0, z1 - z0, V(x0, y0, z0))
-
-def cyl(r, z0, z1, x=0.0, y=0.0):
-    return Part.makeCylinder(r, z1 - z0, V(x, y, z0))
-
-def prism(pts, z0, z1):
-    w = [V(x, y, z0) for x, y in pts]
-    return Part.Face(Part.makePolygon(w + [w[0]])).extrude(V(0, 0, z1 - z0))
-
-def round_prism(pts, r, z0, z1):
-    """prism with every vertical edge rounded by up to r"""
-    s = prism(pts, z0, z1)
-    edges = [e for e in s.Edges if abs(e.Vertexes[0].Z - e.Vertexes[-1].Z) > 1e-6]
-    try:
-        return s.makeFillet(r, edges)
-    except Exception:
-        return s
-
-def rot(s, deg, p=(0.0, 0.0)):
-    s = s.copy(); s.rotate(V(p[0], p[1], 0), V(0, 0, 1), deg); return s
-
 # flat outlines (z = 0), merged so that parts meeting at a joint become one smooth outline
 def f_poly(pts):
     w = [V(x, y, 0) for x, y in pts]
