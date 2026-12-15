@@ -1,0 +1,88 @@
+{
+  "source": "castor-cad/drone_mount/drone_mount.py",
+  "frame": "drone body frame (middle of the arm plane), z up, metres",
+  "rail_axis_below_body_origin_m": 0.02407,
+  "ground_below_body_origin_m": 0.13278,
+  "estimated": true,
+  "holes": [
+    {
+      "hole": 1,
+      "depth_below_rails_mm": 65.0,
+      "body_frame_z_m": -0.0891,
+      "above_ground_mm": 91.8
+    },
+    {
+      "hole": 2,
+      "depth_below_rails_mm": 75.0,
+      "body_frame_z_m": -0.0991,
+      "above_ground_mm": 81.8
+    },
+    {
+      "hole": 3,
+      "depth_below_rails_mm": 85.0,
+      "body_frame_z_m": -0.1091,
+      "above_ground_mm": 71.8
+    },
+    {
+      "hole": 4,
+      "depth_below_rails_mm": 95.0,
+      "body_frame_z_m": -0.1191,
+      "above_ground_mm": 61.8
+    },
+    {
+      "hole": 5,
+      "depth_below_rails_mm": 105.0,
+      "body_frame_z_m": -0.1291,
+      "above_ground_mm": 51.8
+    },
+    {
+      "hole": 6,
+      "depth_below_rails_mm": 115.0,
+      "body_frame_z_m": -0.1391,
+      "above_ground_mm": 41.8
+    },
+    {
+      "hole": 7,
+      "depth_below_rails_mm": 125.0,
+      "body_frame_z_m": -0.1491,
+      "above_ground_mm": 31.8
+    },
+    {
+      "hole": 8,
+      "depth_below_rails_mm": 135.0,
+      "body_frame_z_m": -0.1591,
+      "above_ground_mm": 21.8
+    },
+    {
+      "hole": 9,
+      "depth_below_rails_mm": 145.0,
+      "body_frame_z_m": -0.1691,
+      "above_ground_mm": 11.8
+    }
+  ],
+  "mass": {
+    "mass_kg": 0.12425,
+    "center_of_mass_m": [
+      0.00085,
+      0.0,
+      -0.03846
+    ],
+    "inertia_kg_m2": [
+      [
+        0.00023242,
+        -2e-08,
+        6.63e-06
+      ],
+      [
+        -2e-08,
+        0.0010378,
+        1e-08
+      ],
+      [
+        6.63e-06,
+        1e-08,
+        0.00088137
+      ]
+    ]
+  }
+}
