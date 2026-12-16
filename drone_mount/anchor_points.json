@@ -1,0 +1,140 @@
+{
+  "source": "castor-cad/drone_mount/drone_mount.py",
+  "version": "v0.2, cross-bar on the landing gear legs",
+  "frame": "drone body frame (middle of the arm plane), z up, metres",
+  "rail_axis_below_body_origin_m": 0.02407,
+  "ground_below_body_origin_m": 0.13278,
+  "estimated": true,
+  "flown_setting": 8,
+  "settings": [
+    {
+      "setting": 1,
+      "strap_holes": [
+        4,
+        5
+      ],
+      "collar_depth_below_rails_mm": 55.4,
+      "leg_to_leg_mm": 129.0,
+      "anchor_below_rails_mm": 77.4,
+      "body_frame_z_m": -0.1015,
+      "block_off_centre_mm": 3.0,
+      "lug_above_ground_mm": 73.4
+    },
+    {
+      "setting": 2,
+      "strap_holes": [
+        4,
+        4
+      ],
+      "collar_depth_below_rails_mm": 64.9,
+      "leg_to_leg_mm": 135.0,
+      "anchor_below_rails_mm": 86.9,
+      "body_frame_z_m": -0.111,
+      "block_off_centre_mm": 0.0,
+      "lug_above_ground_mm": 63.9
+    },
+    {
+      "setting": 3,
+      "strap_holes": [
+        3,
+        4
+      ],
+      "collar_depth_below_rails_mm": 74.4,
+      "leg_to_leg_mm": 141.0,
+      "anchor_below_rails_mm": 96.4,
+      "body_frame_z_m": -0.1205,
+      "block_off_centre_mm": 3.0,
+      "lug_above_ground_mm": 54.4
+    },
+    {
+      "setting": 4,
+      "strap_holes": [
+        3,
+        3
+      ],
+      "collar_depth_below_rails_mm": 83.9,
+      "leg_to_leg_mm": 147.0,
+      "anchor_below_rails_mm": 105.9,
+      "body_frame_z_m": -0.13,
+      "block_off_centre_mm": 0.0,
+      "lug_above_ground_mm": 45.0
+    },
+    {
+      "setting": 5,
+      "strap_holes": [
+        2,
+        3
+      ],
+      "collar_depth_below_rails_mm": 93.4,
+      "leg_to_leg_mm": 153.0,
+      "anchor_below_rails_mm": 115.4,
+      "body_frame_z_m": -0.1395,
+      "block_off_centre_mm": 3.0,
+      "lug_above_ground_mm": 35.5
+    },
+    {
+      "setting": 6,
+      "strap_holes": [
+        2,
+        2
+      ],
+      "collar_depth_below_rails_mm": 102.9,
+      "leg_to_leg_mm": 159.0,
+      "anchor_below_rails_mm": 124.9,
+      "body_frame_z_m": -0.1489,
+      "block_off_centre_mm": 0.0,
+      "lug_above_ground_mm": 26.0
+    },
+    {
+      "setting": 7,
+      "strap_holes": [
+        1,
+        2
+      ],
+      "collar_depth_below_rails_mm": 112.4,
+      "leg_to_leg_mm": 165.0,
+      "anchor_below_rails_mm": 134.4,
+      "body_frame_z_m": -0.1584,
+      "block_off_centre_mm": 3.0,
+      "lug_above_ground_mm": 16.5
+    },
+    {
+      "setting": 8,
+      "strap_holes": [
+        1,
+        1
+      ],
+      "collar_depth_below_rails_mm": 121.9,
+      "leg_to_leg_mm": 171.0,
+      "anchor_below_rails_mm": 143.9,
+      "body_frame_z_m": -0.1679,
+      "block_off_centre_mm": 0.0,
+      "lug_above_ground_mm": 7.0
+    }
+  ],
+  "mass": {
+    "mass_kg": 0.06901,
+    "center_of_mass_m": [
+      0.00145,
+      0.0,
+      -0.12359
+    ],
+    "inertia_kg_m2": [
+      [
+        0.00026901,
+        -1.97e-06,
+        -8e-08
+      ],
+      [
+        -1.97e-06,
+        1.132e-05,
+        0.0
+      ],
+      [
+        -8e-08,
+        0.0,
+        0.00027083
+      ]
+    ]
+  }
+}
