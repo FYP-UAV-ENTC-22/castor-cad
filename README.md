@@ -47,25 +47,39 @@ underside of the bottom deck and x points along rib 0.
 
 ## Drone mount
 
-The part on one S500 that the cable hangs from. Two printed yokes clamp both battery rails near
-their ends, a spine crosses under the stock battery holder, and a blade hangs from the middle of it
-with eight holes: the cable's 20 mm D-ring slides into the blade's front channel and one M3 bolt
-through the chosen hole traps it. No release mechanism at this end. z = 0 is the rail axis and x
-runs along the rails, so every number in the generator is a depth below the rails.
+The part on one S500 that the cable hangs from. **v0.2**: two split collars clamp the slanted landing
+gear legs, two straps slide through a coupler block on the drone's centre line and one M3 locks all
+three, and the cable's 20 mm D-ring hangs on a pin through a lug under the block. Sliding the straps
+is the only adjustment: both straps one hole changes the span 12 mm and walks the bar 19 mm down the
+legs, one strap alone gives the 9.5 mm half step with the block 3 mm off the centre line. Eight
+settings, 77 to 144 mm below the rails, which is the whole length of leg left free between the stock
+battery tray and the ground. No release mechanism at this end. z = 0 is the rail axis and x runs
+along the rails, so every number in the generator is a depth below the rails.
+
+Where the bar meets its collar, the bar's flat sides fan out to the collar's own diameter and are
+carved by the same cylinder the clamp is, so the two run into each other instead of one landing on
+the other. The bar is deepest where the moment is, at the coupler, and tapers towards the clamp
+where the moment has run out; the collar's length then follows from how far up the leg the carved
+root reaches. None of those three numbers is chosen by eye and the generator prints them, along with
+how hard the cable may pull before the bar yields, on every run.
+
+Why it telescopes: the legs splay, 87.0 mm apart where they leave the frame and 186.9 at the skid,
+so the gap grows 0.632 mm for every mm of depth and a fixed-length bar fits one height only.
 
 | File | What |
 |---|---|
-| `drone_mount/drone_mount.py` | Generator for the whole mount. Prints the clash check against the airframe, the clearances, a mass report and the table of anchor heights |
+| `drone_mount/drone_mount.py` | Generator for the whole mount. Prints the clash check against the airframe, the clearances, a mass report and every setting it can be put in |
 | `drone_mount/airframe.py` | The S500 around the mount (rails, plates, stock battery holder, battery, landing gear), remodelled from measurements so the mount has something to fit against and be checked against. Never made |
-| `drone_mount/print/*.stl` | Parts to print: the yoke twice (the aft one turned 180 degrees), the cap four times, the spine once |
-| `drone_mount/anchor_points.json` | Every anchor hole in the drone body frame, in metres, with the mount's mass and inertia |
+| `drone_mount/print/*.stl` | Parts to print: the strap twice (the second turned 180 degrees about the vertical through the leg plane), the cap twice, the block once. Already in their print orientations, chosen by measuring bed contact and downward-facing area: strap with the bar on edge as it flies but turned over, which halves the gap under the bar (wants a brim and a 2.2 mm support shelf under the bar), cap with its collar axis upright (no support at all), block upside down so the sleeve bridges |
+| `drone_mount/anchor_points.json` | Every setting in the drone body frame, in metres, with the mount's mass and inertia |
 | `drone_mount/CASTOR_drone_mount.FCStd`, `.step` | The mount with the airframe around it |
+| `drone_mount/v0_1/` | v0.1, which clamped the battery rails instead and weighed 124 g. Superseded 2026-12-15, kept as the fallback; its own generator and outputs |
 
 ```bash
-cd drone_mount
-freecadcmd drone_mount.py                     # geometry, clash check, mass report, print/*.stl
-MOUNT_SHOTS=1 freecadcmd drone_mount.py       # the same plus the pictures
-MOUNT_HOLE=8 freecadcmd drone_mount.py        # draw the cable in another anchor hole
+cd ..                                         # the generators are run from the repo root
+freecadcmd drone_mount/drone_mount.py         # geometry, clash check, mass report, print/*.stl
+MOUNT_SHOTS=1 freecadcmd drone_mount/drone_mount.py    # the same plus the pictures
+MOUNT_SET=4 freecadcmd drone_mount/drone_mount.py      # draw it at another setting (default: the lowest)
 ```
 
 ## lib
